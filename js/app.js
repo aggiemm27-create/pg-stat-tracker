@@ -697,6 +697,10 @@ function gameForm(orig) {
 function openGames() {
   const list = doneGames();
   openSheet("Game log", list.length ? `${list.length} game${list.length > 1 ? "s" : ""} · tap one to see it` : "", (s) => {
+    if (list.length) {
+      s.append(btn("save", "Export for scouting report", exportCSV),
+        el("p", "help", "Saves every play from every game as a spreadsheet file. Attach it in Claude to get a scouting report, or open it in Excel or Numbers."));
+    }
     if (!list.length) s.append(el("div", "empty", "No games yet. A game shows up here after you tap End game on the live screen, or enter one from a scorebook (⋯ menu)."));
     list.forEach((g) => {
       const st = gameStats(g), r = btn("srow", "", () => openGame(g.id));
@@ -816,7 +820,7 @@ function openMenu() {
   openSheet("More", null, (s) => {
     const m = el("div", "mlist");
     m.append(btn("ghost", "Enter a game from a scorebook", () => openScorebook()));
-    m.append(btn("ghost", "Export all stats to a spreadsheet", exportCSV));
+    m.append(btn("ghost", "Export all stats (for scouting report)", exportCSV));
     const inc = !!S.settings.includeScrim;
     m.append(btn("ghost", `Include scrimmages in averages: ${inc ? "On" : "Off"}`, () => {
       S.settings = { ...S.settings, includeScrim: !inc }; merge("settings", "main", { includeScrim: !inc }); openMenu();
@@ -829,19 +833,46 @@ function openMenu() {
 }
 $("h-menu").onclick = openMenu;
 
+const PLAY_NAMES = { shot: "Shot", ft: "Free throw", ast: "Assist", to: "Turnover", fd: "Foul drawn", fc: "Foul committed", opp: "Opponent shot", ...SIMPLE };
+const AREA = { lay: "Rim", mid: "Mid-range", three: "Three" };
+const yes = (v) => (v ? "Yes" : "");
+// One row per play with every detail in its own column, so the file can be analyzed
+// (scouting report) or opened in a spreadsheet. Scorebook games export as one totals row.
 async function exportCSV() {
   const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = [["Date", "Opponent", "Game type", "Status", "Period", "Play", "Details", "Points", "Zone", "Fast break"]];
+  const head = ["Date", "Opponent", "Home/Away", "Game type", "Status", "Not tracked", "Period", "Play #", "Play type", "Description",
+    "Points", "Result", "Zone", "Area", "Shot value", "Shot type", "Fast break", "Assisted", "Fouled on shot", "Court X", "Court Y",
+    "Assist outcome", "Hockey assist", "Bounce pass", "Turnover type", "Forced", "Foul drawn how", "Smart foul", "Shooting foul",
+    "Opp shot area", "Stopped"];
+  const rows = [head];
   S.games.slice().sort(byDate).forEach((g) => {
     if (g.status !== "done" && g.status !== "live") return;
     const status = g.status === "live" ? "In progress" : g.partial ? "Partial" : "Complete";
+    const notTracked = g.trk ? CATS.filter((c) => g.trk[c[0]] === false).map((c) => c[1]).join("; ") : "";
+    const base = [g.date, g.opp, g.ha === "H" ? "Home" : "Away", g.type, status];
     if (g.sb) {
       const v = g.sbStats || {};
-      rows.push([g.date, g.opp, g.type, status, "", "Scorebook totals", SB_FIELDS.map(([l, k]) => `${l} ${v[k] ?? "—"}`).join("; "), v.pts ?? "", "", ""]);
-      return;
+      const r = [...base, "Everything except scorebook totals", "", "", "Scorebook totals",
+        SB_FIELDS.map(([l, k]) => `${l} ${v[k] ?? "not tracked"}`).join("; "), v.pts ?? ""];
+      while (r.length < head.length) r.push("");
+      rows.push(r); return;
     }
-    statPlays(g.id).forEach((p) => rows.push([g.date, g.opp, g.type, status, p.q, p.type, playText(p), ptsOf(p),
-      p.type === "shot" ? ZM[p.f.zone].name : "", p.f && p.f.fb ? "Yes" : ""]));
+    statPlays(g.id).forEach((p, i) => {
+      const f = p.f || {}, z = p.type === "shot" ? ZM[f.zone] : null;
+      const result = p.type === "shot" ? (f.res === "make" ? "Made" : f.res === "air" ? "Air ball" : "Missed")
+        : p.type === "ft" ? (f.made ? "Made" : "Missed")
+        : p.type === "ast" ? (f.res ? `Scored ${f.res}` : "Teammate missed")
+        : p.type === "opp" ? (f.stop ? "Stopped" : "Scored on") : "";
+      rows.push([...base, notTracked, p.q, i + 1, PLAY_NAMES[p.type] || p.type, playText(p), ptsOf(p), result,
+        z ? z.name : "", z ? AREA[z.c] : "", z ? z.p : "", z && f.st != null ? shotTypes(z)[f.st] : "",
+        yes(f.fb), p.type === "shot" ? yes(f.as) : "", p.type === "shot" ? yes(f.fo) : "",
+        p.x ?? "", p.y ?? "",
+        p.type === "ast" ? result : "", p.type === "ast" ? yes(f.hk) : "", p.type === "ast" ? yes(f.bp) : "",
+        p.type === "to" ? f.kind : "", p.type === "to" ? yes(f.forced) : "",
+        p.type === "fd" ? (f.how === "dribble" ? "Off the dribble" : "Off the ball") : "",
+        p.type === "fc" ? (f.smart ? "Yes" : "No") : "", p.type === "fc" ? yes(f.sh) : "",
+        p.type === "opp" ? f.cat : "", p.type === "opp" ? yes(f.stop) : ""]);
+    });
   });
   const csv = rows.map((r) => r.map(q).join(",")).join("\r\n");
   const name = `pg-stats-${todayStr()}.csv`;
