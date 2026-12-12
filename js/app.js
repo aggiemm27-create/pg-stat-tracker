@@ -711,7 +711,7 @@ function gameForm(orig) {
     const ha = el("div", "fld"); ha.append(el("div", "lb", "Home or away"), segCtl([["H", "Home"], ["A", "Away"]], g.ha, (v) => (g.ha = v))); s.append(ha);
     const ty = el("div", "fld"); ty.append(el("div", "lb", "Type"), segCtl([["Game", "Game"], ["Scrimmage", "Scrimmage"], ["Tournament", "Tournament"]], g.type, (v) => (g.type = v))); s.append(ty);
     const fa = inp("text", "gf-fac", g.fac); fa.placeholder = "Gym or school"; s.append(fld("Facility", fa, "gf-fac"));
-    if (g.status === "done") s.append(el("p", "help", "Stats are saved for this game. See them in Game Log."));
+    if (g.status === "done") s.append(btn("ghost", "View and edit stats", () => openGame(g.id, true)));
 
     const sv = btn("save", isNew ? "Add game" : "Save changes", () => {
       if (!op.value.trim() || !da.value) { toast("Add an opponent and a date to save.", false); return; }
@@ -751,7 +751,7 @@ function openGames() {
 }
 $("h-log").onclick = openGames;
 
-function openGame(gid) {
+function openGame(gid, fromSched = false) {
   const g = S.games.find((x) => x.id === gid); if (!g) { openGames(); return; }
   openSheet(g.opp, fmtLong(g.date), (s) => {
     s.append(el("div", "statusline", `<span class="pill ${g.partial ? "part" : "ok"}">${g.partial ? "⚠ Partial Stats" : "Complete"}</span>${g.sb ? " Entered from a scorebook" : ""}`));
@@ -765,15 +765,15 @@ function openGame(gid) {
       s.append(btn("ghost", "Edit scorebook numbers", () => openScorebook(g.id)));
     } else {
       s.append(el("div", "secttl", "Plays · tap any play to fix it"));
-      playList(s, g.id, () => openGame(gid));
+      playList(s, g.id, () => openGame(gid, fromSched));
     }
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
       saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null });
-      openGames(); toast("Stats deleted. The game is back on the schedule.", false);
+      (fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
     });
     del.style.marginTop = "auto"; s.append(del);
-  }, { back: openGames, backLabel: "All games" });
+  }, fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
 }
 
 // ---------------------------------------------------------------------------
