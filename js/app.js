@@ -36,11 +36,12 @@ function armed(b, firstText, fn) {
 }
 
 let toastTimer;
-function toast(msg, withUndo) {
-  $("tx").textContent = msg; $("t-undo").hidden = !withUndo; $("toast").hidden = false;
+function toast(msg, withUndo, withReopen = false) {
+  $("tx").textContent = msg; $("t-undo").hidden = !withUndo; $("t-reopen").hidden = !withReopen; $("toast").hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").hidden = true), 3200);
 }
 $("t-undo").onclick = () => { $("toast").hidden = true; undo(); };
+$("t-reopen").onclick = () => { $("toast").hidden = true; reopen(); };
 
 setErrorHandler((e) => {
   const msg = e && e.code === "permission-denied"
@@ -349,7 +350,7 @@ function add(list, msg) {
   const g = liveGame(); if (!g) return;
   const grp = stamp();
   list.forEach((p) => savePlay({ ...p, id: newId("plays"), gameId: g.id, ts: stamp(), g: grp }));
-  if (msg) toast(msg, true);
+  if (msg) toast(msg, true, true);
 }
 function undo() {
   const lp = livePlays();
@@ -359,6 +360,33 @@ function undo() {
   toast("Undone: " + (last.type === "period" ? "period change" : playText(grp[0])), false);
 }
 $("l-undo").onclick = undo;
+
+// Reopen the last play's screen with its choices filled in, to add anything missed.
+function reopen() {
+  const lp = livePlays().filter((p) => p.type !== "period");
+  if (!lp.length) { toast("Nothing to reopen", false); return; }
+  const last = lp[lp.length - 1], grp = lp.filter((p) => p.g === last.g), p = grp[0];
+  const back = () => closeSheet(false);
+  if (p.type !== "shot") return editPlay(p, back);
+  const sub = `Reopened · ${p.q}`, fts = grp.filter((x) => x.type === "ft");
+  const done = () => { closeSheet(false); toast("Changes saved", false); };
+  const edit = { close: back, del: () => { grp.forEach(delPlay); closeSheet(false); toast("Play deleted", false); } };
+  const save = (f) => {
+    // Fouled newly turned on: ask for the free throws and attach them to this shot.
+    if (f.fo && !p.f.fo && !fts.length) {
+      return ftPrompt(f.res === "make" ? 1 : ZM[f.zone].p, { ...p, f }, () => shotSheet(f, save, edit, sub), (list) => {
+        updPlay(p, { f });
+        list.forEach((ft) => savePlay({ ...ft, id: newId("plays"), gameId: p.gameId, ts: stamp(), g: p.g }));
+        done();
+      });
+    }
+    // Fouled turned off: the free throws from that foul go too.
+    if (!f.fo && p.f.fo) fts.forEach(delPlay);
+    updPlay(p, { f }); done();
+  };
+  shotSheet(p.f, save, edit, sub);
+}
+$("l-reopen").onclick = reopen;
 $("l-nextq").onclick = () => {
   const from = periodL();
   add([{ type: "period", f: {}, q: from }]);
@@ -418,11 +446,21 @@ function shotSheet(pre, save, edit, sub) {
         });
         s.append(zw);
       }
-      s.append(optLabel(), chips([{ id: "fb", label: "Fast Break" }, { id: "t0", label: ty[0], ex: "t" }, { id: "t1", label: ty[1], ex: "t" }, { id: "as", label: "Assisted" }, { id: "fo", label: "Fouled" }], st));
+      s.append(optLabel(), chips([{ id: "fb", label: "Fast Break" }, { id: "t0", label: ty[0], ex: "t" }, { id: "t1", label: ty[1], ex: "t" }, { id: "as", label: "Assisted" }], st));
       const h = editHelp(edit); if (h) s.append(h);
       const go = (r) => save({ zone: st.zone, res: r, fb: st.fb, st: st.t0 ? 0 : st.t1 ? 1 : null, as: st.as, fo: st.fo });
       const bg = el("div", "bigs two");
-      bg.append(cur(btn("big mk", "MAKE", () => go("make")), edit && st.res === "make"), cur(btn("big ms", "MISS", () => go("miss")), edit && st.res === "miss"));
+      const mkB = cur(btn("big mk", "", () => go("make")), edit && st.res === "make");
+      const msB = cur(btn("big ms", "", () => go("miss")), edit && st.res === "miss");
+      const foB = btn("big sm nt fo full", "", () => { st.fo = !st.fo; label(); });
+      const label = () => {
+        foB.setAttribute("aria-pressed", st.fo);
+        foB.innerHTML = st.fo ? "FOULED<small>On · tap again to clear</small>" : "FOULED<small>Tap if he was fouled on the shot</small>";
+        mkB.innerHTML = st.fo ? "MAKE<small>And-1 · 1 free throw</small>" : "MAKE";
+        msB.innerHTML = st.fo ? `MISS<small>Shooting foul · ${z.p} free throws</small>` : "MISS";
+      };
+      label();
+      bg.append(foB, mkB, msB);
       bg.append(cur(btn("big sm nt full", "Air ball", () => go("air")), edit && st.res === "air"));
       s.append(bg); deleteBtn(s, edit);
     }, sheetOpts(edit));
@@ -430,22 +468,23 @@ function shotSheet(pre, save, edit, sub) {
   paint();
 }
 
-function ftPrompt(n, shot, back) {
+function ftPrompt(n, shot, back, finish) {
   const res = Array(n).fill(null), and1 = shot.f.res === "make";
+  finish = finish || ((fts) => { closeSheet(); add([shot, ...fts], fts.length ? `${playText(shot)} + FTs ${fts.filter((f) => f.f.made).length}/${n}` : playText(shot)); });
   openSheet("Free throws", `${and1 ? "And-1" : "Shooting foul"} · ${n} shot${n > 1 ? "s" : ""}`, (s) => {
     for (let i = 0; i < n; i++) {
       const row = el("div", "ftrow"); row.append(el("div", "lab", `FT ${i + 1}`));
       const m = btn("big mk", "Made", () => pick(i, true, m, x)), x = btn("big ms", "Missed", () => pick(i, false, m, x));
       row.append(m, x); s.append(row);
     }
-    const skip = btn("big sm nt", "Skip free throws", () => { closeSheet(); add([shot], playText(shot)); });
+    const skip = btn("big sm nt", "Skip free throws", () => finish([]));
     skip.style.marginTop = "auto"; s.append(skip);
   }, { back, backLabel: "Back to shot" });
   function pick(i, made, m, x) {
     res[i] = made; m.setAttribute("aria-pressed", made); x.setAttribute("aria-pressed", !made);
     if (res.every((r) => r !== null)) setTimeout(() => {
       const fts = res.map((r, j) => mk("ft", { made: r, i: j + 1, n }));
-      closeSheet(); add([shot, ...fts], `${playText(shot)} + FTs ${res.filter(Boolean).length}/${n}`);
+      finish(fts);
     }, 250);
   }
 }
