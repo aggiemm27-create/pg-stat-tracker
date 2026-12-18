@@ -679,6 +679,38 @@ function startGame(g) {
   closeSheet(false); show("v-live");
 }
 
+// Final score (optional). Stored on the game as score: { us, them }; blank = not entered.
+const hasScore = (g) => g.score && g.score.us != null && g.score.them != null;
+const scoreText = (g) => {
+  if (!hasScore(g)) return "";
+  const { us, them } = g.score;
+  return `${us > them ? "W" : us < them ? "L" : "T"} ${us}–${them}`;
+};
+function scoreFields(s, g) {
+  const v = g.score || {};
+  const us = inp("number", "sc-us", v.us ?? ""), them = inp("number", "sc-them", v.them ?? "");
+  [us, them].forEach((i) => { i.inputMode = "numeric"; i.min = "0"; i.placeholder = "—"; });
+  const r = el("div", "row2"); r.append(fld("David Brearley", us, "sc-us"), fld(g.opp.replace(/^(vs|@)\s+/, ""), them, "sc-them"));
+  s.append(r);
+  const num = (i) => (i.value === "" ? null : Math.max(0, Math.round(+i.value)));
+  return () => ({ us: num(us), them: num(them) });
+}
+function openScore(gid, fromSched) {
+  const g = S.games.find((x) => x.id === gid); if (!g) return;
+  const back = () => openGame(gid, fromSched);
+  openSheet("Final score", `${g.opp} · ${fmtLong(g.date)}`, (s) => {
+    s.append(el("p", "help", "Leave both boxes empty if you don't know it."));
+    const read = scoreFields(s, g);
+    const sv = btn("save", "Save score", () => {
+      const sc = read();
+      if ((sc.us == null) !== (sc.them == null)) { toast("Enter both scores, or leave both empty.", false); return; }
+      saveGame({ ...g, score: sc.us == null ? null : sc });
+      back(); toast(sc.us == null ? "Score cleared" : "Score saved", false);
+    });
+    sv.style.marginTop = "auto"; s.append(sv);
+  }, { back, backLabel: "Back" });
+}
+
 function boxEl(stats) {
   const w = el("div", "box");
   boxCells(stats).forEach(([k, v]) => w.append(el("div", "", `<b class="${v == null ? "blank" : ""}">${v == null ? "—" : v}</b><span>${k}</span>`)));
@@ -701,9 +733,12 @@ function endGame() {
       b.setAttribute("aria-pressed", "true"); r.append(b); t.append(r);
     });
     s.append(t);
+    s.append(el("div", "secttl", "Final score (optional)"));
+    const readScore = scoreFields(s, g);
     const sv = btn("save", "Save game", () => {
-      const partial = Object.values(trk).some((v) => !v);
-      saveGame({ ...g, status: "done", trk: { ...trk }, partial, sb: false, endedAt: Date.now() });
+      const partial = Object.values(trk).some((v) => !v), sc = readScore();
+      if ((sc.us == null) !== (sc.them == null)) { toast("Enter both scores, or leave both empty.", false); return; }
+      saveGame({ ...g, status: "done", trk: { ...trk }, partial, sb: false, endedAt: Date.now(), score: sc.us == null ? null : sc });
       home(); toast(`Game saved · ${partial ? "Partial Stats" : "Complete"}`, false);
     });
     sv.style.marginTop = "auto"; s.append(sv, btn("ghost", "Keep tracking", () => closeSheet(false)));
@@ -828,7 +863,7 @@ function shotChart(s, g) {
 
 function openGame(gid, fromSched = false) {
   const g = S.games.find((x) => x.id === gid); if (!g) { openGames(); return; }
-  openSheet(g.opp, fmtLong(g.date), (s) => {
+  openSheet(g.opp, fmtLong(g.date) + (hasScore(g) ? " · " + scoreText(g) : ""), (s) => {
     s.append(el("div", "statusline", `<span class="pill ${g.partial ? "part" : "ok"}">${g.partial ? "⚠ Partial Stats" : "Complete"}</span>${g.sb ? " Entered from a scorebook" : ""}`));
     s.append(boxEl(gameStats(g)));
     if (g.trk) {
@@ -843,10 +878,11 @@ function openGame(gid, fromSched = false) {
       s.append(el("div", "secttl", "Plays · tap any play to fix it or change its quarter"));
       playList(s, g.id, () => openGame(gid, fromSched));
     }
+    s.append(btn("ghost", hasScore(g) ? "Edit final score" : "Enter final score", () => openScore(g.id, fromSched)));
     if (fromSched) s.append(btn("ghost", "Edit game details (date, time, opponent)", () => gameForm(g)));
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
-      saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null });
+      saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null, score: null });
       (fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
     });
     del.style.marginTop = "auto"; s.append(del);
