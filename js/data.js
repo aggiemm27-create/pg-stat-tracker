@@ -43,7 +43,7 @@ export function classify(x, y) {
 export const shotTypes = (z) => (z.c === "lay" ? ["Floater", "Layup"] : ["Catch & Shoot", "Off Dribble"]);
 
 export const TURNOVERS = ["Bad Pass", "Lost Dribble", "Offensive Foul", "Traveling", "Double Dribble",
-  "Out of Bounds", "Back Court", "Carrying", "3 Seconds", "Lane Violation"];
+  "Out of Bounds", "Back Court", "Carrying", "3 Seconds", "8 Seconds", "Lane Violation"];
 
 export const SIMPLE = { oreb: "Offensive rebound", dreb: "Defensive rebound", stl: "Steal", dfl: "Deflection", chg: "Charge taken" };
 
