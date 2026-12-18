@@ -5,6 +5,7 @@ import {
 } from "./firebase.js";
 import {
   ZONES, ZM, W, H, BX, BY, R3, classify, shotTypes, TURNOVERS, SIMPLE, CATS, SEED_SCHEDULE,
+  SCHEDULE_VERSION, SCHEDULE_FROM, SCHEDULE_2,
   ptsOf, pfOf, playText, statsFromPlays, boxCells, seasonSnapshot,
   fmtLong, fmtShort, timeLabel, to24, to12, todayStr,
 } from "./data.js";
@@ -129,8 +130,9 @@ function startListening() {
     }
     afterData();
   }));
-  S.unsubs.push(watch("settings", (rows, pend) => {
-    S.settings = rows.find((r) => r.id === "main") || {}; S.pending.settings = pend; S.loaded.settings = true; afterData();
+  S.unsubs.push(watch("settings", (rows, pend, fromCache) => {
+    S.settings = rows.find((r) => r.id === "main") || {}; S.pending.settings = pend; S.loaded.settings = true;
+    S.settingsFromServer = S.settingsFromServer || !fromCache; afterData();
   }));
 }
 
@@ -142,8 +144,39 @@ function seedSchedule() {
   putMany("games", rows);
 }
 
+// One-time schedule update. Runs once (settings/main.schedVersion), and is safe to run
+// twice (e.g. on two phones): games are matched by date, new games get fixed ids.
+// Never touches games with stats, live games, or test games.
+let schedApplied = false;
+function applyScheduleUpdate() {
+  // Wait for the database's own copy of settings, so a phone with an old saved copy
+  // doesn't redo the update after it already ran on the other phone.
+  if (schedApplied || !S.settingsFromServer || (S.settings.schedVersion || 0) >= SCHEDULE_VERSION) return;
+  schedApplied = true;
+  const real = S.rawGames.filter((g) => !g.test);
+  const free = (g) => g.status === "scheduled" && !S.rawPlays.some((p) => p.gameId === g.id);
+  const dates = new Set(SCHEDULE_2.map((r) => r[0]));
+  const drop = [];
+  SCHEDULE_2.forEach(([date, time, ha, opp, type, fac]) => {
+    const same = real.filter((x) => x.date === date);
+    // Keep a game with stats (or live) as is; otherwise update the first one and drop extra copies.
+    const keep = same.find((x) => !free(x)) || same[0];
+    same.filter((x) => x !== keep && free(x)).forEach((x) => drop.push(x));
+    const defFac = fac || (ha === "H" ? "David Brearley HS" : opp.replace(/^@ /, ""));
+    if (keep) { if (free(keep)) saveGame({ ...keep, time, ha, opp, type, fac: fac || keep.fac || defFac, cancelled: false }); }
+    else saveGame({ id: `g2-${date}`, date, time, ha, opp, type, fac: defFac, cancelled: false, status: "scheduled", partial: false, sb: false });
+  });
+  real.filter((g) => g.date >= SCHEDULE_FROM && !dates.has(g.date) && free(g)).concat(drop).forEach((g) => {
+    S.games = S.games.filter((x) => x.id !== g.id); S.rawGames = S.rawGames.filter((x) => x.id !== g.id);
+    remove("games", g.id);
+  });
+  merge("settings", "main", { schedVersion: SCHEDULE_VERSION });
+  toast("Schedule updated to the team's new schedule", false);
+}
+
 function afterData() {
   if (!S.loaded.games || !S.loaded.plays) return;
+  applyScheduleUpdate();
   if (!S.routed) {
     S.routed = true;
     show(liveGame() ? "v-live" : "v-home");
