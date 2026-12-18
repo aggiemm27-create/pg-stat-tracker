@@ -43,6 +43,7 @@ img{max-width:100%}
 .note{font-size:.78rem;color:var(--muted);margin:-4px 0 0;text-align:center}
 .court{margin-left:calc(-1 * max(16px,env(safe-area-inset-left,0px)));margin-right:calc(-1 * max(16px,env(safe-area-inset-right,0px)))}
 canvas{display:block;width:100%;max-width:100%;aspect-ratio:300/250;touch-action:manipulation;cursor:crosshair}
+canvas.chart{cursor:default}
 .grp{display:flex;flex-direction:column;gap:6px}
 .grp h2{margin:0;font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;font-weight:700}
 .grp.o h2{color:var(--off)} .grp.d h2{color:var(--def)}

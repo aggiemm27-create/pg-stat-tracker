@@ -299,23 +299,27 @@ function courtBackground(w, h, dpr, v) {
 }
 function draw() {
   if (view !== "v-live") return;
-  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  paintCourt(cv, livePlays(), sel);
+}
+// Draws the court plus the shot marks for the plays given (made = green dot, missed = red X).
+function paintCourt(canvas, plays, hi) {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
   const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
   if (!w || !h) return;
-  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const css = getComputedStyle(document.documentElement), v = (n) => css.getPropertyValue(n).trim();
-  const ctx = cv.getContext("2d"), sx = w / W, sy = h / H;
+  const ctx = canvas.getContext("2d"), sx = w / W, sy = h / H;
   const px = (x) => (x * sx) / dpr, py = (y) => (y * sy) / dpr;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(courtBackground(w, h, dpr, v), 0, 0);
-  if (sel) {
+  if (hi) {
     ctx.setTransform(sx, 0, 0, sy, 0, 0); ctx.globalAlpha = 0.5; ctx.fillStyle = v("--zsel");
     const st = 1.5;
-    for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) if (classify(x + st / 2, y + st / 2) === sel) ctx.fillRect(x, y, st + 0.06, st + 0.06);
+    for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) if (classify(x + st / 2, y + st / 2) === hi) ctx.fillRect(x, y, st + 0.06, st + 0.06);
     ctx.globalAlpha = 1;
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  livePlays().filter((p) => p.type === "shot" && p.x != null).forEach((p) => {
+  plays.filter((p) => p.type === "shot" && p.x != null).forEach((p) => {
     const x = px(p.x), y = py(p.y);
     if (p.f.res === "make") {
       ctx.fillStyle = v("--make"); ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fill();
@@ -425,6 +429,7 @@ const optLabel = () => el("div", "opt", "Optional details");
 const editHelp = (edit) => (edit ? el("p", "help", "Change anything, then tap the result to save. The current result is outlined.") : null);
 function deleteBtn(s, edit) {
   if (!edit) return;
+  if (edit.extra) edit.extra(s);
   s.append(armed(btn("ghost danger", "Delete this play"), "Tap again to delete", edit.del));
 }
 const sheetOpts = (edit) => (edit ? { back: edit.close, backLabel: "Back" } : {});
@@ -564,12 +569,62 @@ Object.keys(SIMPLE).forEach((k) => (FLOWS[k] = () => { const p = mk(k, {}); add(
 document.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => FLOWS[b.dataset.a]()));
 
 // ---------------------------------------------------------------------------
+// Quarters
+// ---------------------------------------------------------------------------
+const qNum = (q) => { const m = /^OT(\d+)$/.exec(q || ""); return m ? 4 + +m[1] : +String(q || "Q1").slice(1) || 1; };
+const qLab = (n) => (n <= 4 ? "Q" + n : "OT" + (n - 4));
+const nextQ = (q) => qLab(qNum(q) + 1);
+// Quarters to offer: Q1–Q4, any overtime already used, plus one more overtime.
+function qChoices(gid) {
+  const top = Math.max(4, ...gamePlays(gid).map((x) => qNum(x.q)));
+  return Array.from({ length: top + 1 }, (_, i) => qLab(i + 1));
+}
+// A shot and its free throws are one group; they always move together.
+const groupOf = (p) => (p.g ? gamePlays(p.gameId).filter((x) => x.g === p.g) : [p]);
+function writePlay(x) { const { id, ...d } = x; put("plays", id, clean(d)); }
+function moveToQuarter(p, q) {
+  groupOf(p).forEach((x) => { x.q = q; writePlay(x); });
+  render();
+}
+// "Start next quarter here": this play and every play after it move up one quarter,
+// and a quarter change is added just before it (so a live game's quarter counter is right too).
+function laterPlays(p) {
+  const from = Math.min(...groupOf(p).map((x) => x.ts));
+  return gamePlays(p.gameId).filter((x) => x.ts >= from);
+}
+function startNextQuarterAt(p) {
+  const list = laterPlays(p), from = Math.min(...list.map((x) => x.ts)), endedQ = p.q;
+  list.forEach((x) => { x.q = nextQ(x.q); writePlay(x); });
+  savePlay({ type: "period", f: {}, q: endedQ, id: newId("plays"), gameId: p.gameId, ts: from - 1, g: stamp() });
+}
+function quarterSection(p, back) {
+  return (s) => {
+    s.append(el("div", "secttl", "Quarter · tap to move this play"));
+    const w = el("div", "chips");
+    qChoices(p.gameId).forEach((q) => {
+      const c = btn("chip sm", q, () => {
+        if (q === p.q) return;
+        moveToQuarter(p, q); back(); toast(`Moved to ${q}`, false);
+      });
+      c.setAttribute("aria-pressed", q === p.q); w.append(c);
+    });
+    s.append(w);
+    const n = laterPlays(p).filter((x) => x.type !== "period").length, nq = nextQ(p.q);
+    const b = btn("ghost", `Start ${nq} here`, null);
+    s.append(armed(b, `Tap again: ${n} play${n === 1 ? "" : "s"} move up one quarter`, () => {
+      startNextQuarterAt(p); back(); toast(`${nq} now starts with this play`, false);
+    }));
+    s.append(el("p", "help", `For a missed Next Q tap. This play and the ${n - 1} after it each move up one quarter (${p.q} becomes ${nq}).`));
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Edit a play
 // ---------------------------------------------------------------------------
 function editPlay(p, back) {
   const sub = `Editing · ${p.q}`;
   const done = (msg) => { back(); toast(msg, false); };
-  const edit = { close: back, del: () => { delPlay(p); done("Play deleted"); } };
+  const edit = { close: back, del: () => { delPlay(p); done("Play deleted"); }, extra: quarterSection(p, back) };
   const save = (f) => { updPlay(p, { f }); done("Changes saved"); };
   switch (p.type) {
     case "shot": return shotSheet(p.f, save, edit, sub);
@@ -673,11 +728,11 @@ $("l-end").onclick = endGame;
 // ---------------------------------------------------------------------------
 function openSchedule() {
   const list = S.games.slice().sort(byDate), today = todayStr();
-  openSheet("Schedule", `${list.length} entries · tap a game to edit it`, (s) => {
+  openSheet("Schedule", `${list.length} entries · tap a game to open it`, (s) => {
     const l = el("div", "");
     list.forEach((g) => {
       const tag = g.cancelled ? "Cancelled" : g.status === "live" ? "Live" : g.type;
-      const r = btn("srow" + (g.date < today ? " past" : "") + (g.cancelled ? " cx" : ""), "", () => gameForm(g));
+      const r = btn("srow" + (g.date < today ? " past" : "") + (g.cancelled ? " cx" : ""), "", () => (g.status === "done" ? openGame(g.id, true) : gameForm(g)));
       r.append(el("div", "d", fmtShort(g.date)), el("div", "o", esc(g.opp)), el("span", "tag " + tag, tag),
         el("div", "m", `${timeLabel(g.time)} · ${g.ha === "H" ? "Home" : "Away"}${g.fac ? " · " + esc(g.fac) : ""}${g.status === "done" ? " · ✓ stats saved" : ""}`));
       l.append(r);
@@ -751,6 +806,26 @@ function openGames() {
 }
 $("h-log").onclick = openGames;
 
+let chartQ = { gid: null, q: "All" };
+function shotChart(s, g) {
+  if (chartQ.gid !== g.id) chartQ = { gid: g.id, q: "All" };
+  const shots = statPlays(g.id).filter((p) => p.type === "shot");
+  const hdr = el("div", "secttl", ""), w = el("div", "chips");
+  const cvs = el("canvas", "chart"); cvs.setAttribute("aria-label", "Shot chart for this game");
+  const opts = ["All", ...qChoices(g.id).slice(0, -1)];
+  const paint = () => {
+    const list = chartQ.q === "All" ? shots : shots.filter((p) => p.q === chartQ.q);
+    const made = list.filter((p) => p.f.res === "make").length;
+    hdr.textContent = `Shot chart · ${made} of ${list.length} made` + (chartQ.q === "All" ? "" : ` in ${chartQ.q}`);
+    w.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.q === chartQ.q));
+    requestAnimationFrame(() => paintCourt(cvs, list, null));
+  };
+  opts.forEach((q) => { const b = btn("chip sm", q, () => { chartQ.q = q; paint(); }); b.dataset.q = q; w.append(b); });
+  s.append(hdr, w, el("div", "court", ""));
+  s.lastChild.append(cvs);
+  paint();
+}
+
 function openGame(gid, fromSched = false) {
   const g = S.games.find((x) => x.id === gid); if (!g) { openGames(); return; }
   openSheet(g.opp, fmtLong(g.date), (s) => {
@@ -764,9 +839,11 @@ function openGame(gid, fromSched = false) {
       s.append(el("p", "help", "No play-by-play for scorebook games. Blank boxes weren't tracked."));
       s.append(btn("ghost", "Edit scorebook numbers", () => openScorebook(g.id)));
     } else {
-      s.append(el("div", "secttl", "Plays · tap any play to fix it"));
+      shotChart(s, g);
+      s.append(el("div", "secttl", "Plays · tap any play to fix it or change its quarter"));
       playList(s, g.id, () => openGame(gid, fromSched));
     }
+    if (fromSched) s.append(btn("ghost", "Edit game details (date, time, opponent)", () => gameForm(g)));
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
       saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null });
