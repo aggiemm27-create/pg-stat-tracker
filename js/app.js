@@ -193,6 +193,8 @@ const byDate = (a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id
 const liveGame = () => S.games.find((g) => g.status === "live") || null;
 const gamePlays = (gid) => S.plays.filter((p) => p.gameId === gid).sort((a, b) => a.ts - b.ts);
 const statPlays = (gid) => gamePlays(gid).filter((p) => p.type !== "period");
+// Game order: Q1 → Q4 → OT, then the order they were logged (a play moved to another quarter lands in it).
+const gameOrder = (gid) => statPlays(gid).sort((a, b) => qNum(a.q) - qNum(b.q) || a.ts - b.ts);
 const livePlays = () => { const g = liveGame(); return g ? gamePlays(g.id) : []; };
 const periodN = () => livePlays().filter((p) => p.type === "period").length + 1;
 const periodL = () => { const n = periodN(); return n <= 4 ? "Q" + n : "OT" + (n - 4); };
@@ -871,9 +873,11 @@ function editPlay(p, back) {
   }
 }
 
-function playList(s, gid, back) {
+// newestFirst: the live Game log (recent plays on top for quick fixes).
+// Saved games list plays in game order, Q1 to Q4.
+function playList(s, gid, back, newestFirst = false) {
   const l = el("div", "loglist");
-  const rows = statPlays(gid).slice().reverse();
+  const rows = newestFirst ? statPlays(gid).slice().reverse() : gameOrder(gid);
   if (!rows.length) l.append(el("div", "empty", "No plays logged yet."));
   rows.forEach((p) => {
     const pts = ptsOf(p);
@@ -887,7 +891,7 @@ function playList(s, gid, back) {
 function openLiveLog() {
   const g = liveGame(); if (!g) return;
   openSheet("Game log", `${statPlays(g.id).length} plays · tap any play to fix it`, (s) => {
-    playList(s, g.id, openLiveLog);
+    playList(s, g.id, openLiveLog, true);
     const d = btn("ghost", "Back to game", () => closeSheet(false)); d.style.marginTop = "auto"; s.append(d);
   }, { back: () => closeSheet(false), backLabel: "Back to game" });
 }
@@ -1241,7 +1245,7 @@ async function exportCSV() {
       while (r.length < head.length - 1) r.push("");
       r.push(fin); rows.push(r); return;
     }
-    statPlays(g.id).forEach((p, i) => {
+    gameOrder(g.id).forEach((p, i) => {
       const f = p.f || {}, z = p.type === "shot" ? ZM[f.zone] : null;
       const result = p.type === "shot" ? (f.res === "make" ? "Made" : f.res === "air" ? "Air ball" : "Missed")
         : p.type === "ft" ? (f.made ? "Made" : "Missed")
