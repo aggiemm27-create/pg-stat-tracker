@@ -61,30 +61,36 @@ export const CATS = [
 
 // ---- Season schedule (from the David Brearley schedule PDF) -------------
 // [date, time, H/A, opponent, type, facility]
+// Schedule update (Dec 18, 2026): the team's revised schedule from 12/19 on.
+// Applied once to the saved schedule by the app (see applyScheduleUpdate in app.js).
+// [date, time, home/away, opponent, type, facility] — facility "" keeps the one already saved.
+export const SCHEDULE_VERSION = 2;
+export const SCHEDULE_FROM = "2026-12-19";
+export const SCHEDULE_2 = [
+  ["2026-12-19", "1:00 PM", "A", "@ Rahway", "Game", ""],
+  ["2026-12-29", "11:30 AM", "A", "@ East Brunswick Magnet", "Game", "East Brunswick Magnet"],
+  ["2027-01-05", "7:00 PM", "A", "@ Dayton", "Game", ""],
+  ["2027-01-07", "5:30 PM", "H", "vs Roselle Park", "Game", ""],
+  ["2027-01-12", "7:00 PM", "A", "@ Gov. Livingston", "Game", ""],
+  ["2027-01-14", "7:00 PM", "A", "@ Roselle", "Game", ""],
+  ["2027-01-21", "5:30 PM", "H", "vs Dayton", "Game", ""],
+  ["2027-01-23", "11:30 AM", "H", "vs Rahway", "Game", ""],
+  ["2027-01-26", "4:30 PM", "H", "vs Thomas Edison Energy Charter", "Game", ""],
+  ["2027-01-28", "5:30 PM", "A", "@ Roselle Park", "Game", ""],
+  ["2027-01-30", "12:30 PM", "A", "@ Perth Amboy Magnet", "Game", "Perth Amboy Magnet"],
+  ["2027-02-02", "6:00 PM", "H", "vs Gov. Livingston", "Game", ""],
+  ["2027-02-04", "7:00 PM", "A", "@ Cedar Grove", "Game", "Cedar Grove"],
+  ["2027-02-05", "5:30 PM", "A", "@ Somerset Tech", "Game", ""],
+  ["2027-02-08", "5:30 PM", "H", "vs College Achieve Central", "Game", ""],
+  ["2027-02-10", "5:00 PM", "H", "vs Newark Vocational", "Game", ""],
+  ["2027-02-12", "5:00 PM", "A", "@ Timothy Christian", "Game", ""],
+  ["2027-02-17", "4:30 PM", "A", "@ Golda Och", "Game", "Golda Och"],
+];
+
+// Used only if the database is ever completely empty (first setup).
 export const SEED_SCHEDULE = [
-  ["2026-12-10", "4:00 PM", "H", "vs Dunellen", "Scrimmage", "David Brearley HS"],
-  ["2026-12-12", "10:00 AM", "H", "vs Technology", "Scrimmage", "David Brearley HS"],
   ["2026-12-17", "5:30 PM", "H", "vs Abraham Clark HS", "Game", "David Brearley HS"],
-  ["2026-12-19", "1:00 PM", "A", "@ Rahway HS", "Game", "Rahway HS"],
-  ["2026-12-29", "TBD", "A", "Metuchen Bulldog Holiday Tournament", "Tournament", "Metuchen HS"],
-  ["2026-12-31", "TBD", "A", "Metuchen Bulldog Holiday Tournament", "Tournament", "Metuchen HS"],
-  ["2027-01-05", "5:30 PM", "A", "@ Jonathan Dayton", "Game", "Jonathan Dayton HS"],
-  ["2027-01-07", "5:30 PM", "H", "vs Roselle Park", "Game", "David Brearley HS"],
-  ["2027-01-12", "7:00 PM", "A", "@ Governor Livingston (PAL Day)", "Game", "Governor Livingston HS, Blue Gym"],
-  ["2027-01-14", "5:30 PM", "A", "@ Abraham Clark HS", "Game", "Abraham Clark HS, Large Gym"],
-  ["2027-01-21", "5:30 PM", "H", "vs Jonathan Dayton", "Game", "David Brearley HS"],
-  ["2027-01-23", "10:30 AM", "H", "vs Rahway HS", "Game", "David Brearley HS"],
-  ["2027-01-26", "4:30 PM", "H", "vs Thomas Edison Energy Charter School", "Game", "David Brearley HS"],
-  ["2027-01-28", "5:30 PM", "A", "@ Roselle Park", "Game", "Roselle Park HS"],
-  ["2027-02-02", "5:30 PM", "H", "vs Governor Livingston", "Game", "David Brearley HS"],
-  ["2027-02-05", "5:30 PM", "A", "@ Somerset County Vocational & Technical", "Game", "Somerset County Vocational"],
-  ["2027-02-08", "5:30 PM", "H", "vs College Achieve of Plainfield", "Game", "David Brearley HS"],
-  ["2027-02-09", "TBD", "A", "UCT", "Tournament", ""],
-  ["2027-02-10", "5:30 PM", "H", "vs Newark Vocational HS", "Game", "David Brearley HS"],
-  ["2027-02-11", "TBD", "A", "UCT", "Tournament", ""],
-  ["2027-02-12", "5:00 PM", "A", "@ Timothy Christian", "Game", "Timothy Christian School"],
-  ["2027-02-23", "TBD", "A", "State Tournament", "Tournament", ""],
-  ["2027-02-25", "TBD", "A", "State Tournament", "Tournament", ""],
+  ...SCHEDULE_2.map(([d, t, ha, o, ty, f]) => [d, t, ha, o, ty, f || (ha === "H" ? "David Brearley HS" : o.replace(/^@ /, ""))]),
 ];
 
 // ---- Play helpers --------------------------------------------------------
