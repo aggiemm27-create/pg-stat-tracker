@@ -119,12 +119,14 @@ export function statsFromPlays(plays, trk) {
   const P = plays.filter((p) => p.type !== "period");
   const c = (t) => P.filter((p) => p.type === t);
   const sh = c("shot"), threes = sh.filter((p) => ZM[p.f.zone].p === 3), ft = c("ft");
+  // A missed shot he was fouled on is not a field goal attempt (only the free throws count).
+  const att = (list) => list.filter((p) => !(p.f.fo && p.f.res !== "make"));
   return {
     pts: T("shoot") && T("ft") ? P.reduce((s, p) => s + ptsOf(p), 0) : null,
     fgm: T("shoot") ? sh.filter((p) => p.f.res === "make").length : null,
-    fga: T("shoot") ? sh.length : null,
+    fga: T("shoot") ? att(sh).length : null,
     tpm: T("shoot") ? threes.filter((p) => p.f.res === "make").length : null,
-    tpa: T("shoot") ? threes.length : null,
+    tpa: T("shoot") ? att(threes).length : null,
     ftm: T("ft") ? ft.filter((p) => p.f.made).length : null,
     fta: T("ft") ? ft.length : null,
     ast: T("ast") ? c("ast").filter((p) => p.f.res > 0 && !p.f.hk).length : null,

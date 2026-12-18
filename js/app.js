@@ -243,10 +243,11 @@ function renderHome() {
   done.slice(0, 3).forEach((g) => {
     const s = gameStats(g);
     const bits = [s.pts != null && s.pts + " pts", s.ast != null && s.ast + " ast", s.to != null && s.to + " to"].filter(Boolean).join(" · ");
-    html += `<div>${esc(g.opp)}${bits ? " · " + bits : ""}<small>${fmtShort(g.date)} · ${g.partial ? "⚠ Partial Stats" : "Complete"}${g.sb ? " · scorebook" : ""}</small></div>`;
+    html += `<div data-gid="${esc(g.id)}" role="button" tabindex="0" style="cursor:pointer">${esc(g.opp)}${bits ? " · " + bits : ""}<small>${fmtShort(g.date)} · ${g.partial ? "⚠ Partial Stats" : "Complete"}${g.sb ? " · scorebook" : ""}</small></div>`;
   });
   if (!html) html = `<div class="none">Nothing yet.${up[0] ? ` The first game is ${fmtShort(up[0].date)} ${esc(up[0].opp)}.` : ""}</div>`;
   act.innerHTML = html;
+  act.querySelectorAll("[data-gid]").forEach((d) => (d.onclick = () => openGame(d.dataset.gid, "home")));
 }
 
 function renderLive() {
@@ -476,7 +477,7 @@ function shotSheet(pre, save, edit, sub) {
 function ftPrompt(n, shot, back, finish) {
   const res = Array(n).fill(null), and1 = shot.f.res === "make";
   finish = finish || ((fts) => { closeSheet(); add([shot, ...fts], fts.length ? `${playText(shot)} + FTs ${fts.filter((f) => f.f.made).length}/${n}` : playText(shot)); });
-  openSheet("Free throws", `${and1 ? "And-1" : "Shooting foul"} · ${n} shot${n > 1 ? "s" : ""}`, (s) => {
+  openSheet("Free throws", `${shot.type === "fd" ? "Floor foul" : and1 ? "And-1" : "Shooting foul"} · ${n} shot${n > 1 ? "s" : ""}`, (s) => {
     for (let i = 0; i < n; i++) {
       const row = el("div", "ftrow"); row.append(el("div", "lab", `FT ${i + 1}`));
       const m = btn("big mk", "Made", () => pick(i, true, m, x)), x = btn("big ms", "Missed", () => pick(i, false, m, x));
@@ -484,7 +485,7 @@ function ftPrompt(n, shot, back, finish) {
     }
     const skip = btn("big sm nt", "Skip free throws", () => finish([]));
     skip.style.marginTop = "auto"; s.append(skip);
-  }, { back, backLabel: "Back to shot" });
+  }, { back, backLabel: shot.type === "fd" ? "Back to foul" : "Back to shot" });
   function pick(i, made, m, x) {
     res[i] = made; m.setAttribute("aria-pressed", made); x.setAttribute("aria-pressed", !made);
     if (res.every((r) => r !== null)) setTimeout(() => {
@@ -518,14 +519,23 @@ function toSheet(pre, save, edit, sub) {
   }, sheetOpts(edit));
 }
 
-function fdSheet(pre, save, edit, sub) {
-  const st = { fb: !!pre.fb };
+// withFT: show the "2 free throws" toggle (new entries only). save(f, ft) gets ft = true when it's on.
+function fdSheet(pre, save, edit, sub, withFT = false) {
+  const st = { fb: !!pre.fb, ft: false };
   openSheet(edit ? "Edit foul drawn" : "Foul drawn", sub, (s) => {
     s.append(optLabel(), chips([{ id: "fb", label: "Fast Break" }], st));
     const h = editHelp(edit); if (h) s.append(h);
     const bg = el("div", "bigs");
-    bg.append(cur(btn("big of", "OFF THE DRIBBLE", () => save({ how: "dribble", fb: st.fb })), edit && pre.how === "dribble"),
-      cur(btn("big of", "OFF THE BALL", () => save({ how: "ball", fb: st.fb })), edit && pre.how === "ball"));
+    if (withFT) {
+      const ftB = btn("big sm nt fo full", "", () => { st.ft = !st.ft; label(); });
+      const label = () => {
+        ftB.setAttribute("aria-pressed", st.ft);
+        ftB.innerHTML = st.ft ? "2 FREE THROWS<small>On · tap again to clear</small>" : "2 FREE THROWS<small>Tap if he went to the line (bonus)</small>";
+      };
+      label(); bg.append(ftB);
+    }
+    bg.append(cur(btn("big of", "OFF THE DRIBBLE", () => save({ how: "dribble", fb: st.fb }, st.ft)), edit && pre.how === "dribble"),
+      cur(btn("big of", "OFF THE BALL", () => save({ how: "ball", fb: st.fb }, st.ft)), edit && pre.how === "ball"));
     s.append(bg); deleteBtn(s, edit);
   }, sheetOpts(edit));
 }
@@ -561,7 +571,13 @@ const FLOWS = {
   ftx: () => { const p = mk("ft", { made: false }); add([p], playText(p)); },
   ast: () => astSheet({}, newSave("ast"), null, periodL()),
   to: () => toSheet({}, newSave("to"), null, periodL()),
-  fd: () => fdSheet({}, newSave("fd"), null, `On the floor · ${periodL()}`),
+  fd: function fd() {
+    fdSheet({}, (f, ft) => {
+      const p = mk("fd", f);
+      if (ft) return ftPrompt(2, p, fd, (fts) => { closeSheet(); add([p, ...fts], fts.length ? `${playText(p)} + FTs ${fts.filter((x) => x.f.made).length}/2` : playText(p)); });
+      closeSheet(); add([p], playText(p));
+    }, null, `On the floor · ${periodL()}`, true);
+  },
   fc: () => fcSheet({}, newSave("fc"), null, periodL()),
   opp: () => oppSheet({}, newSave("opp"), null, `He was guarding the shooter · ${periodL()}`),
 };
@@ -619,6 +635,62 @@ function quarterSection(p, back) {
 }
 
 // ---------------------------------------------------------------------------
+// Link free throws that were entered on their own to the foul they came from
+// ---------------------------------------------------------------------------
+// Free throws with no shot or foul drawn attached.
+const loneFT = (x) => x.type === "ft" && groupOf(x).every((y) => y.type === "ft");
+// This free throw plus the lone free throws right next to it in the same quarter, up to n.
+function ftRun(p, n) {
+  const list = gamePlays(p.gameId).filter((x) => x.type !== "period"), i = list.indexOf(p), out = [p];
+  for (let j = i + 1; j < list.length && out.length < n && loneFT(list[j]) && list[j].q === p.q; j++) out.push(list[j]);
+  for (let j = i - 1; j >= 0 && out.length < n && loneFT(list[j]) && list[j].q === p.q; j--) out.unshift(list[j]);
+  return out;
+}
+// Saves the new shot/foul just before the free throws and groups them together.
+function attachFTs(p, play, n) {
+  const fts = ftRun(p, n), grp = stamp(), first = Math.min(...fts.map((x) => x.ts));
+  savePlay({ ...play, q: p.q, id: newId("plays"), gameId: p.gameId, ts: first - 1, g: grp });
+  fts.forEach((x, i) => { x.g = grp; x.f = { ...x.f, i: i + 1, n: fts.length }; writePlay(x); });
+  render();
+  return fts.length;
+}
+function pickShotSpot(p, back) {
+  openSheet("Where was the shot?", `Tap the spot he shot from · ${p.q}`, (s) => {
+    const wrap = el("div", "court"), cvs = el("canvas", "");
+    cvs.setAttribute("aria-label", "Half court. Tap the spot where he shot.");
+    wrap.append(cvs); s.append(wrap, el("p", "help", "Shots already logged this game are shown."));
+    requestAnimationFrame(() => paintCourt(cvs, statPlays(p.gameId), null));
+    cvs.addEventListener("click", (e) => {
+      const r = cvs.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.height) * H, z = ZM[classify(x, y)];
+      const again = () => pickShotSpot(p, back);
+      shotSheet({ zone: z.id, fo: true }, (f) => {
+        const shot = { type: "shot", f, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+        const n = !f.fo ? 0 : f.res === "make" ? 1 : z.p;
+        if (n) attachFTs(p, shot, n);
+        else savePlay({ ...shot, q: p.q, id: newId("plays"), gameId: p.gameId, ts: p.ts - 1, g: stamp() });
+        back(); toast(`Added: ${playText(shot)}`, false);
+      }, null, `${z.p}-pointer · ${p.q} · linking free throws`);
+      const bb = $("sin").querySelector(".backb"); bb.textContent = "← Back"; bb.onclick = again;
+    });
+  }, { back, backLabel: "Back" });
+}
+function ftLinkSection(p, back) {
+  if (!loneFT(p)) return null;
+  const w = el("div", "mlist");
+  w.append(el("div", "secttl", "Where did this free throw come from?"));
+  w.append(btn("ghost", "Fouled on a shot · add where he shot", () => pickShotSpot(p, back)));
+  w.append(btn("ghost", "Floor foul (bonus) · add a foul drawn", () => {
+    fdSheet({}, (f) => {
+      const play = { type: "fd", f };
+      attachFTs(p, play, 2); back(); toast(`Added: ${playText(play)}`, false);
+    }, null, `${p.q} · linking free throws`);
+    const bb = $("sin").querySelector(".backb"); bb.textContent = "← Back"; bb.onclick = back;
+  }));
+  return w;
+}
+
+// ---------------------------------------------------------------------------
 // Edit a play
 // ---------------------------------------------------------------------------
 function editPlay(p, back) {
@@ -636,7 +708,9 @@ function editPlay(p, back) {
     case "ft": return openSheet("Edit free throw", sub, (s) => {
       const bg = el("div", "bigs two");
       bg.append(cur(btn("big mk", "MADE", () => save({ ...p.f, made: true })), p.f.made), cur(btn("big ms", "MISSED", () => save({ ...p.f, made: false })), !p.f.made));
-      s.append(bg); deleteBtn(s, edit);
+      s.append(bg);
+      const link = ftLinkSection(p, back); if (link) s.append(link);
+      deleteBtn(s, edit);
     }, { back, backLabel: "Back" });
     default: return openSheet("Edit play", sub, (s) => {
       s.append(el("p", "help", "Tap the correct play to save."));
@@ -851,7 +925,8 @@ function shotChart(s, g) {
   const paint = () => {
     const list = chartQ.q === "All" ? shots : shots.filter((p) => p.q === chartQ.q);
     const made = list.filter((p) => p.f.res === "make").length;
-    hdr.textContent = `Shot chart · ${made} of ${list.length} made` + (chartQ.q === "All" ? "" : ` in ${chartQ.q}`);
+    const fouled = list.filter((p) => p.f.fo && p.f.res !== "make").length;
+    hdr.textContent = `Shot chart · ${made} of ${list.length - fouled} made` + (fouled ? ` · ${fouled} fouled miss${fouled > 1 ? "es" : ""}` : "") + (chartQ.q === "All" ? "" : ` in ${chartQ.q}`);
     w.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.q === chartQ.q));
     requestAnimationFrame(() => paintCourt(cvs, list, null));
   };
@@ -879,14 +954,14 @@ function openGame(gid, fromSched = false) {
       playList(s, g.id, () => openGame(gid, fromSched));
     }
     s.append(btn("ghost", hasScore(g) ? "Edit final score" : "Enter final score", () => openScore(g.id, fromSched)));
-    if (fromSched) s.append(btn("ghost", "Edit game details (date, time, opponent)", () => gameForm(g)));
+    if (fromSched === true) s.append(btn("ghost", "Edit game details (date, time, opponent)", () => gameForm(g)));
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
       saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null, score: null });
-      (fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
+      (fromSched === "home" ? home : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
     });
     del.style.marginTop = "auto"; s.append(del);
-  }, fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
+  }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
 }
 
 // ---------------------------------------------------------------------------
@@ -995,19 +1070,20 @@ async function exportCSV() {
   const head = ["Date", "Opponent", "Home/Away", "Game type", "Status", "Not tracked", "Period", "Play #", "Play type", "Description",
     "Points", "Result", "Zone", "Area", "Shot value", "Shot type", "Fast break", "Assisted", "Fouled on shot", "Court X", "Court Y",
     "Assist outcome", "Hockey assist", "Bounce pass", "Turnover type", "Forced", "Foul drawn how", "Smart foul", "Shooting foul",
-    "Opp shot area", "Stopped"];
+    "Opp shot area", "Stopped", "Final score"];
   const rows = [head];
   S.games.slice().sort(byDate).forEach((g) => {
     if (g.status !== "done" && g.status !== "live") return;
     const status = g.status === "live" ? "In progress" : g.partial ? "Partial" : "Complete";
     const notTracked = g.trk ? CATS.filter((c) => g.trk[c[0]] === false).map((c) => c[1]).join("; ") : "";
     const base = [g.date, g.opp, g.ha === "H" ? "Home" : "Away", g.type, status];
+    const fin = scoreText(g);
     if (g.sb) {
       const v = g.sbStats || {};
       const r = [...base, "Everything except scorebook totals", "", "", "Scorebook totals",
         SB_FIELDS.map(([l, k]) => `${l} ${v[k] ?? "not tracked"}`).join("; "), v.pts ?? ""];
-      while (r.length < head.length) r.push("");
-      rows.push(r); return;
+      while (r.length < head.length - 1) r.push("");
+      r.push(fin); rows.push(r); return;
     }
     statPlays(g.id).forEach((p, i) => {
       const f = p.f || {}, z = p.type === "shot" ? ZM[f.zone] : null;
@@ -1023,7 +1099,7 @@ async function exportCSV() {
         p.type === "to" ? f.kind : "", p.type === "to" ? yes(f.forced) : "",
         p.type === "fd" ? (f.how === "dribble" ? "Off the dribble" : "Off the ball") : "",
         p.type === "fc" ? (f.smart ? "Yes" : "No") : "", p.type === "fc" ? yes(f.sh) : "",
-        p.type === "opp" ? f.cat : "", p.type === "opp" ? yes(f.stop) : ""]);
+        p.type === "opp" ? f.cat : "", p.type === "opp" ? yes(f.stop) : "", fin]);
     });
   });
   const csv = rows.map((r) => r.map(q).join(",")).join("\r\n");
