@@ -303,7 +303,7 @@ function draw() {
   paintCourt(cv, livePlays(), sel);
 }
 // Draws the court plus the shot marks for the plays given (made = green dot, missed = red X).
-function paintCourt(canvas, plays, hi) {
+function paintCourt(canvas, plays, hi, ring = null) {
   const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
   const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
   if (!w || !h) return;
@@ -330,6 +330,10 @@ function paintCourt(canvas, plays, hi) {
       ctx.moveTo(x - 4.5, y - 4.5); ctx.lineTo(x + 4.5, y + 4.5); ctx.moveTo(x + 4.5, y - 4.5); ctx.lineTo(x - 4.5, y + 4.5); ctx.stroke();
     }
   });
+  if (ring && ring.x != null) { // circle one shot (the one being moved)
+    ctx.strokeStyle = v("--def"); ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(px(ring.x), py(ring.y), 11, 0, Math.PI * 2); ctx.stroke();
+  }
 }
 new ResizeObserver(draw).observe(cv);
 try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw); } catch { /* older Safari */ }
@@ -654,6 +658,25 @@ function attachFTs(p, play, n) {
   render();
   return fts.length;
 }
+// Move a saved shot to a new spot on the court. The zone follows the spot.
+function moveShot(p, back) {
+  openSheet("Move shot", `${playText(p)} · ${p.q}`, (s) => {
+    const wrap = el("div", "court"), cvs = el("canvas", "");
+    cvs.setAttribute("aria-label", "Half court. Tap where the shot really was.");
+    wrap.append(cvs);
+    s.append(el("p", "help", p.x != null ? "Tap where the shot really was. This shot is circled; other shots this game are shown." : "Tap where the shot really was. Other shots this game are shown."), wrap);
+    requestAnimationFrame(() => paintCourt(cvs, statPlays(p.gameId), null, p));
+    cvs.addEventListener("click", (e) => {
+      const r = cvs.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.height) * H, z = ZM[classify(x, y)];
+      const f = { ...p.f, zone: z.id };
+      if (ZM[p.f.zone].c !== z.c) f.st = null; // shot types differ near the rim vs. farther out
+      updPlay(p, { f, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
+      back(); toast(`Shot moved · ${z.name}`, false);
+    });
+  }, { back, backLabel: "Back" });
+}
+
 function pickShotSpot(p, back) {
   openSheet("Where was the shot?", `Tap the spot he shot from · ${p.q}`, (s) => {
     const wrap = el("div", "court"), cvs = el("canvas", "");
@@ -696,7 +719,12 @@ function ftLinkSection(p, back) {
 function editPlay(p, back) {
   const sub = `Editing · ${p.q}`;
   const done = (msg) => { back(); toast(msg, false); };
-  const edit = { close: back, del: () => { delPlay(p); done("Play deleted"); }, extra: quarterSection(p, back) };
+  const quarters = quarterSection(p, back);
+  const extra = p.type !== "shot" ? quarters : (s) => {
+    s.append(btn("ghost", "Move on the shot chart", () => moveShot(p, () => editPlay(p, back))));
+    quarters(s);
+  };
+  const edit = { close: back, del: () => { delPlay(p); done("Play deleted"); }, extra };
   const save = (f) => { updPlay(p, { f }); done("Changes saved"); };
   switch (p.type) {
     case "shot": return shotSheet(p.f, save, edit, sub);
