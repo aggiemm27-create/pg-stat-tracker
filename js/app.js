@@ -1,7 +1,7 @@
 // PG Stat Tracker — screens and behavior.
 import {
   auth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
-  setErrorHandler, newId, put, merge, remove, putMany, watch,
+  setErrorHandler, newId, put, merge, remove, putMany, watch, removeMany, serverCheck, protectStorage,
 } from "./firebase.js";
 import {
   ZONES, ZM, W, H, BX, BY, R3, classify, shotTypes, TURNOVERS, SIMPLE, CATS, SEED_SCHEDULE,
@@ -13,7 +13,7 @@ import {
 // State
 // ---------------------------------------------------------------------------
 const S = {
-  user: null, profile: null, settings: {}, games: [], plays: [],
+  user: null, profile: null, settings: {}, games: [], plays: [], rawGames: [], rawPlays: [],
   loaded: { games: false, plays: false, profile: false, settings: false },
   pending: {}, seeded: false, routed: false, unsubs: [],
 };
@@ -98,14 +98,29 @@ onAuthStateChanged(auth, (user) => {
 // ---------------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Test mode (this phone only). Test games are marked test: true. With test mode
+// on, the app shows only test games and their plays; with it off, it never shows
+// them, so they can't get into real stats or exports.
+// ---------------------------------------------------------------------------
+let testOn = false;
+try { testOn = localStorage.getItem("pgTestMode") === "1"; } catch {}
+function setTestFlag(on) { testOn = on; try { localStorage.setItem("pgTestMode", on ? "1" : "0"); } catch {} }
+function applyFilter() {
+  const testIds = new Set(S.rawGames.filter((g) => g.test).map((g) => g.id));
+  S.games = S.rawGames.filter((g) => !!g.test === testOn);
+  S.plays = S.rawPlays.filter((p) => testIds.has(p.gameId) === testOn);
+}
+
 function startListening() {
   Object.keys(S.loaded).forEach((k) => (S.loaded[k] = false));
+  protectStorage();
   S.unsubs.push(watch("games", (rows, pend, fromCache) => {
-    S.games = rows; S.pending.games = pend; S.loaded.games = true;
+    S.rawGames = rows; applyFilter(); S.pending.games = pend; S.loaded.games = true;
     if (!fromCache && rows.length === 0 && !S.seeded) seedSchedule();
     afterData();
   }));
-  S.unsubs.push(watch("plays", (rows, pend) => { S.plays = rows; S.pending.plays = pend; S.loaded.plays = true; afterData(); }));
+  S.unsubs.push(watch("plays", (rows, pend) => { S.rawPlays = rows; applyFilter(); S.pending.plays = pend; S.loaded.plays = true; afterData(); }));
   S.unsubs.push(watch("profile", (rows, pend, fromCache) => {
     S.profile = rows.find((r) => r.id === "main") || null; S.pending.profile = pend; S.loaded.profile = true;
     if (!S.profile && !fromCache) {
@@ -153,12 +168,16 @@ const doneGames = () => S.games.filter((g) => g.status === "done").sort((a, b) =
 const gameStats = (g) => (g.sb ? { ...g.sbStats, defl: null } : statsFromPlays(statPlays(g.id), g.trk));
 
 // Writes (update the screen right away, Firebase syncs in the background)
-function savePlay(p) { S.plays.push(p); const { id, ...d } = p; put("plays", id, clean(d)); render(); }
+// The full lists (rawGames/rawPlays, test data included) are kept current too, so
+// test mode can always find every test play.
+function savePlay(p) { S.plays.push(p); S.rawPlays.push(p); const { id, ...d } = p; put("plays", id, clean(d)); render(); }
 function updPlay(p, changes) { Object.assign(p, changes); const { id, ...d } = p; put("plays", id, clean(d)); render(); }
-function delPlay(p) { S.plays = S.plays.filter((x) => x.id !== p.id); remove("plays", p.id); render(); }
+function delPlay(p) { S.plays = S.plays.filter((x) => x.id !== p.id); S.rawPlays = S.rawPlays.filter((x) => x.id !== p.id); remove("plays", p.id); render(); }
 function saveGame(g) {
   const i = S.games.findIndex((x) => x.id === g.id);
   if (i >= 0) S.games[i] = g; else S.games.push(g);
+  const j = S.rawGames.findIndex((x) => x.id === g.id);
+  if (j >= 0) S.rawGames[j] = g; else S.rawGames.push(g);
   const { id, ...d } = g; put("games", id, clean(d)); render();
 }
 
@@ -178,6 +197,75 @@ function syncBadge() {
   b.classList.toggle("pend", pend || !navigator.onLine);
 }
 
+function renderTestBox() {
+  const box = $("h-test"); box.innerHTML = "";
+  if (!testOn) { box.append(btn("ghost", "Test mode (try the app offline)", openTestInfo)); return; }
+  const on = el("div", "on");
+  on.append(el("b", "", "TEST MODE IS ON"),
+    el("small", "", "Only the test game is shown. Your real games and stats are hidden, not changed."),
+    btn("ghost", "Steps for the offline test", openTestInfo),
+    btn("ghost", "Check the database", checkDatabase));
+  const nT = S.plays.length;
+  on.append(armed(btn("ghost danger", "Turn off test mode"), `Tap again: delete the test game and its ${nT} play${nT === 1 ? "" : "s"}`, turnOffTest));
+  box.append(on);
+}
+function openTestInfo() {
+  openSheet("Test mode", "Try a full game offline, then check that it reached the database", (s) => {
+    s.append(el("ol", "help", `
+      <li>Turn on test mode while you have WiFi. A <b>Test Game</b> is added for today and your real games are hidden.</li>
+      <li>Turn on <b>Airplane mode</b> (WiFi off).</li>
+      <li>Tap <b>Start Game</b> and log some plays. Try a few quarters, an edit, and End game → Save game.</li>
+      <li>Close the app completely and open it again, still in Airplane mode. The game should still be there.</li>
+      <li>Turn WiFi back on and wait for <b>✓ All stats synced</b> at the bottom of Home.</li>
+      <li>Tap <b>Check the database</b>. It asks Firebase directly and compares with the phone.</li>
+      <li>When you're done, tap <b>Turn off test mode</b>. The test game and its plays are deleted and your real games come back.</li>
+`));
+    if (!testOn) {
+      const go = btn("save", "Turn on test mode", turnOnTest);
+      go.style.marginTop = "auto"; s.append(go);
+    }
+  }, { back: home, backLabel: "Home" });
+}
+function turnOnTest() {
+  if (liveGame()) { toast("Finish the game in progress first.", false); return; }
+  setTestFlag(true); applyFilter();
+  if (!S.games.length) {
+    const g = { id: newId("games"), date: todayStr(), time: "", ha: "H", opp: "Test Game", type: "Game", fac: "Test",
+      cancelled: false, status: "scheduled", partial: false, sb: false, test: true };
+    saveGame(g);
+  }
+  closeSheet(false); show("v-home"); render(); toast("Test mode is on", false);
+}
+function turnOffTest() {
+  const games = S.rawGames.filter((g) => g.test), ids = new Set(games.map((g) => g.id));
+  removeMany("plays", S.rawPlays.filter((p) => ids.has(p.gameId)).map((p) => p.id));
+  removeMany("games", games.map((g) => g.id));
+  S.rawGames = S.rawGames.filter((g) => !g.test); S.rawPlays = S.rawPlays.filter((p) => !ids.has(p.gameId));
+  setTestFlag(false); applyFilter(); show("v-home"); render();
+  toast("Test mode off · test data deleted", false);
+}
+async function checkDatabase() {
+  const games = S.games.map((g) => g.id), local = S.plays.map((p) => p.id);
+  openSheet("Check the database", "Asking Firebase directly…", (s) => s.append(el("p", "help", "Checking…")), { back: home, backLabel: "Home" });
+  let res;
+  try {
+    res = await Promise.race([serverCheck(games), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 15000))]);
+  } catch (e) {
+    openSheet("Check the database", "Couldn't reach Firebase", (s) => s.append(el("p", "help",
+      "No connection to the database right now. Connect to WiFi and try again. Your stats are still saved on this phone.")), { back: home, backLabel: "Home" });
+    return;
+  }
+  const onServer = new Set(res.plays), missing = local.filter((id) => !onServer.has(id));
+  const gameOK = res.games.length === games.length, ok = gameOK && !missing.length;
+  openSheet("Check the database", ok ? "✓ Everything made it" : "Not everything is there yet", (s) => {
+    s.append(el("p", "help", `<b>On this phone:</b> ${games.length} game${games.length === 1 ? "" : "s"}, ${local.length} plays<br>
+      <b>In the database:</b> ${res.games.length} game${res.games.length === 1 ? "" : "s"}, ${res.plays.length} plays`));
+    s.append(el("p", "help", ok
+      ? "Every play logged on this phone is in Firebase. Offline saving works on this phone."
+      : `${missing.length} play${missing.length === 1 ? " hasn't" : "s haven't"} reached the database yet. If the bottom of Home doesn't say ✓ All stats synced, wait for it and check again.`));
+  }, { back: home, backLabel: "Home" });
+}
+
 function avatarHTML(p) {
   if (p && p.photo) return `<img src="${esc(p.photo)}" alt="">`;
   return "#" + esc((p && p.number) || "—");
@@ -189,6 +277,7 @@ function renderHome() {
   $("h-name").textContent = p.name || "Player";
   $("h-sub").textContent = [p.position || "Point Guard", "David Brearley", "2026–27"].join(" · ");
   syncBadge();
+  renderTestBox();
 
   // Next game card
   const live = liveGame(), up = upcoming(), next = live || up[0];

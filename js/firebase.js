@@ -6,6 +6,7 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentSingleTabManager,
   collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch, getDocFromCache, getDoc,
+  getDocsFromServer, getDocFromServer, query, where,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -56,4 +57,31 @@ export async function readOnce(col, id) {
   const ref = doc(db, col, id);
   try { const s = await getDoc(ref); return s.exists() ? s.data() : null; }
   catch { try { const s = await getDocFromCache(ref); return s.exists() ? s.data() : null; } catch { return null; } }
+}
+
+// Delete many documents (batches of up to 400).
+export function removeMany(col, ids) {
+  for (let i = 0; i < ids.length; i += 400) {
+    const b = writeBatch(db);
+    ids.slice(i, i + 400).forEach((id) => b.delete(doc(db, col, id)));
+    fire(b.commit());
+  }
+}
+
+// Asks the database itself (not the phone's saved copy) which games and plays it has.
+// Throws if there's no internet.
+export async function serverCheck(gameIds) {
+  const games = [], plays = [];
+  for (const id of gameIds) { const g = await getDocFromServer(doc(db, "games", id)); if (g.exists()) games.push(id); }
+  for (let i = 0; i < gameIds.length; i += 10) {
+    const snap = await getDocsFromServer(query(collection(db, "plays"), where("gameId", "in", gameIds.slice(i, i + 10))));
+    snap.docs.forEach((d) => plays.push(d.id));
+  }
+  return { games, plays };
+}
+
+// Ask the browser not to clear the app's saved data when storage runs low
+// (protects stats that haven't synced yet). Android Chrome honors this for installed apps.
+export async function protectStorage() {
+  try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
 }

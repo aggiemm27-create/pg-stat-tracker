@@ -1,14 +1,26 @@
 // Keeps the app's files on the phone so it opens with no signal.
 // Firebase data syncing is handled separately by Firebase itself.
-const CACHE = "pg-stats-v8";
+const CACHE = "pg-stats-v9";
 const CORE = [
   "./", "./index.html", "./css/app.css", "./js/app.js", "./js/data.js", "./js/firebase.js",
   "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",
 ];
 const CDN = ["www.gstatic.com", "fonts.googleapis.com", "fonts.gstatic.com"];
+// Saved on the very first open too, so the app works offline right after setup
+// (before, these were only saved on the second open).
+const LIBS = [
+  "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js",
+  "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js",
+  "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js",
+  "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Source+Sans+3:wght@400;600;700&display=swap",
+];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(async (c) => {
+    await c.addAll(CORE);
+    // Libraries must be saved; fonts are nice to have (system font is used offline otherwise).
+    await Promise.all(LIBS.map((u) => c.add(u).catch((err) => { if (u.includes("firebasejs")) throw err; })));
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
