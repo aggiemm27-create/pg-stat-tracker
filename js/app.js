@@ -1007,6 +1007,12 @@ function gameForm(orig) {
     if (!isNew && g.status === "scheduled") {
       if (g.cancelled) s.append(btn("ghost", "Restore this game", () => { saveGame({ ...g, cancelled: false }); openSchedule(); toast("Game restored", false); }));
       else s.append(armed(btn("ghost danger", "Cancel this game"), "Tap again to cancel the game", () => { saveGame({ ...g, cancelled: true }); openSchedule(); toast("Game cancelled", false); }));
+      // Only games with no saved stats can be deleted (games with stats: delete the stats first).
+      s.append(armed(btn("ghost danger", "Delete from schedule"), "Tap again: remove this game for good", () => {
+        gamePlays(g.id).forEach(delPlay);
+        S.games = S.games.filter((x) => x.id !== g.id); S.rawGames = S.rawGames.filter((x) => x.id !== g.id);
+        remove("games", g.id); openSchedule(); toast("Game deleted from the schedule", false);
+      }));
     }
   }, { back: openSchedule, backLabel: "Schedule" });
 }
