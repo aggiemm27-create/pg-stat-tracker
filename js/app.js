@@ -1156,7 +1156,8 @@ function openGame(gid, fromSched = false) {
 // ---------------------------------------------------------------------------
 // Shot Zones (Phase 3) — approved design: "Shot Zones Mockup"
 // ---------------------------------------------------------------------------
-const SZ = { game: "season", view: "heat", pick: null };
+// sel: ids of the checked games (null = every game, "Season"). open: Games dropdown showing.
+const SZ = { sel: null, open: false, view: "heat", pick: null };
 // FG% -> heat color: blue (cold) through the court's tan (40%, about average) to orange (hot, 60%+).
 function heatColor(p) {
   const c0 = [79, 127, 207], c1 = [239, 228, 204], c2 = [224, 83, 45];
@@ -1202,23 +1203,51 @@ function paintHeat(canvas, zs, pick) {
     } else { ctx.font = '700 11px "Source Sans 3",-apple-system,Arial,sans-serif'; ctx.globalAlpha = 0.55; ctx.fillText(ZM[id].s, X, Y); ctx.globalAlpha = 1; }
   }
 }
-function openShotZones() {
+function openShotZones(keepScroll = false) {
+  const top = keepScroll ? $("sheet").scrollTop : 0;
   const all = countedGames().filter((g) => !g.sb); // newest first; scorebook games have no shot spots
-  const pickGames = SZ.game === "season" ? all : SZ.game === "last5" ? all.slice(0, 5) : all.filter((g) => g.id === SZ.game);
-  if (!pickGames.length && SZ.game !== "season") { SZ.game = "season"; return openShotZones(); }
+  if (SZ.sel) SZ.sel = SZ.sel.filter((id) => all.some((g) => g.id === id)); // drop games no longer counted
+  const pickGames = SZ.sel ? all.filter((g) => SZ.sel.includes(g.id)) : all;
   const ids = new Set(pickGames.map((g) => g.id)), gById = Object.fromEntries(all.map((g) => [g.id, g]));
+  // Quick picks, and the name of the current selection.
+  const quick = [["Season", all], ...(all.length > 5 ? [["Last 5", all.slice(0, 5)]] : []),
+    ["Home games", all.filter((g) => g.ha === "H")], ["Away games", all.filter((g) => g.ha !== "H")]];
+  const same = (list) => list.length === pickGames.length && list.every((g) => ids.has(g.id));
+  const gName = (g) => `${fmtShort(g.date)} · ${g.opp.replace(/\s+HS$/, "")}`;
+  const qHit = quick.find(([, list]) => list.length && same(list));
+  const selName = qHit ? qHit[0] : pickGames.length === 1 ? gName(pickGames[0]) : pickGames.length ? `${pickGames.length} games` : "No games picked";
   const shots = S.plays.filter((p) => p.type === "shot" && ids.has(p.gameId));
   const att = shots.filter(isAttempt), made = att.filter((p) => p.f.res === "make").length, zs = zoneStats(shots);
   const P = (m, a) => (a ? Math.round((100 * m) / a) : null), gl = (n) => `${n} game${n === 1 ? "" : "s"}`;
-  openSheet("Shot Zones", all.length ? `${gl(pickGames.length)} · ${made} of ${att.length} made${att.length ? ` (${P(made, att.length)}%)` : ""}` : "No games yet", (s) => {
+  openSheet("Shot Zones", !all.length ? "No games yet" : !pickGames.length ? "No games picked" : `${gl(pickGames.length)} · ${made} of ${att.length} made${att.length ? ` (${P(made, att.length)}%)` : ""}`, (s) => {
     if (!all.length) { s.append(el("p", "help", "Shots show up here after the first live-tracked game is saved.")); return; }
-    // Game filter: Season, Last 5 (once there are more than 5), then each game (newest first).
-    const gw = el("div", "chips"), opts = [["season", "Season"]];
-    if (all.length > 5) opts.push(["last5", "Last 5"]);
-    all.forEach((g) => opts.push([g.id, `${g.opp.replace(/^vs\s+/, "vs ").replace(/\s+HS$/, "")} · ${fmtShort(g.date)}`]));
-    opts.forEach(([id, l]) => { const b = btn("chip sm", esc(l), () => { SZ.game = id; SZ.pick = null; openShotZones(); }); b.setAttribute("aria-pressed", id === SZ.game); gw.append(b); });
+    // Games dropdown: quick picks plus a checkbox for each game (newest first).
+    const gw = el("div", "sz-games");
+    const tog = btn("sz-gbtn", `Games: <b>${esc(selName)}</b> ${SZ.open ? "▴" : "▾"}`, () => { SZ.open = !SZ.open; openShotZones(true); });
+    tog.setAttribute("aria-expanded", SZ.open); gw.append(tog);
+    if (SZ.open) {
+      const panel = el("div", "sz-pick"), qc = el("div", "chips");
+      quick.forEach(([l, list]) => {
+        if (!list.length) return;
+        const b = btn("chip sm", l, () => { SZ.sel = l === "Season" ? null : list.map((g) => g.id); SZ.pick = null; openShotZones(true); });
+        b.setAttribute("aria-pressed", !!qHit && qHit[0] === l); qc.append(b);
+      });
+      panel.append(qc);
+      all.forEach((g) => {
+        const row = el("label", "sz-check"), cb = document.createElement("input");
+        cb.type = "checkbox"; cb.checked = ids.has(g.id);
+        cb.onchange = () => {
+          const next = new Set(ids); cb.checked ? next.add(g.id) : next.delete(g.id);
+          SZ.sel = next.size === all.length ? null : [...next]; SZ.pick = null; openShotZones(true);
+        };
+        row.append(cb, el("span", "", `${esc(gName(g))}<small>${g.ha === "H" ? "Home" : "Away"}${hasScore(g) ? " · " + scoreText(g) : ""}</small>`));
+        panel.append(row);
+      });
+      panel.append(btn("save", "Done", () => { SZ.open = false; openShotZones(true); }));
+      gw.append(panel);
+    }
     const vw = el("div", "chips");
-    [["heat", "Heat map"], ["dots", "Every shot"]].forEach(([id, l]) => { const b = btn("chip sm", l, () => { SZ.view = id; openShotZones(); }); b.setAttribute("aria-pressed", id === SZ.view); vw.append(b); });
+    [["heat", "Heat map"], ["dots", "Every shot"]].forEach(([id, l]) => { const b = btn("chip sm", l, () => { SZ.view = id; openShotZones(true); }); b.setAttribute("aria-pressed", id === SZ.view); vw.append(b); });
     const wrap = el("div", "court"), cvs = el("canvas", ""); cvs.setAttribute("aria-label", "Shot zones on a half court. Tap a zone to see its shots.");
     wrap.append(cvs);
     s.append(gw, vw, wrap);
@@ -1228,9 +1257,10 @@ function openShotZones() {
     requestAnimationFrame(() => (SZ.view === "heat" ? paintHeat(cvs, zs, SZ.pick) : paintCourt(cvs, shots, SZ.pick)));
     cvs.addEventListener("click", (e) => {
       const r = cvs.getBoundingClientRect(), id = classify(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H);
-      SZ.pick = SZ.pick === id ? null : id; openShotZones();
+      SZ.pick = SZ.pick === id ? null : id; openShotZones(true);
     });
     // Tapped zone: every shot from there.
+    if (!pickGames.length) s.append(el("p", "help", "No games are checked. Open Games and check at least one."));
     if (SZ.pick) {
       const z = ZM[SZ.pick], list = shots.filter((p) => p.f.zone === SZ.pick).sort((a, b) => gById[b.gameId].date.localeCompare(gById[a.gameId].date) || qNum(a.q) - qNum(b.q) || a.ts - b.ts);
       const za = list.filter(isAttempt), zm = za.filter((p) => p.f.res === "make").length;
@@ -1266,6 +1296,7 @@ function openShotZones() {
     const fouled = shots.length - att.length;
     s.append(el("p", "help", `Fouled misses aren't counted as attempts${fouled ? ` (${fouled} left out here)` : ""}. Air balls count as misses. Scrimmages ${S.settings.includeScrim ? "are counted" : "are left out"} (⋯ menu setting).`));
   }, { back: home, backLabel: "Home" });
+  if (top) $("sheet").scrollTop = top;
 }
 
 // ---------------------------------------------------------------------------
