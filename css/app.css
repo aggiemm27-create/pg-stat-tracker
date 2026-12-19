@@ -257,3 +257,12 @@ canvas.chart{cursor:default}
 .sz-detail{background:var(--surface);border:2px solid var(--gold);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px}
 .sz-detail b{font-family:var(--display);font-size:1.3rem}
 .sz-detail div{font-size:.92rem}
+.sz-games{display:flex;flex-direction:column;gap:8px}
+.sz-gbtn{align-self:flex-start;min-height:44px;padding:8px 15px;border-radius:999px;border:1.5px solid var(--def);background:var(--surface);color:var(--def);font-size:.98rem;font-weight:600}
+.sz-gbtn b{font-weight:700}
+.sz-pick{background:var(--surface);border:1.5px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px}
+.sz-pick .chips{margin-bottom:6px}
+.sz-check{display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--line);font-size:1rem;cursor:pointer}
+.sz-check input{width:22px;height:22px;accent-color:var(--def);flex:none}
+.sz-check small{display:block;color:var(--muted);font-size:.8rem}
+.sz-pick .save{margin-top:8px}
