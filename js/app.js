@@ -349,7 +349,7 @@ function renderHome() {
     r.append(el("div", "d", fmtShort(g.date)), el("div", "o", esc(g.opp)), el("div", "m", `${timeLabel(g.time)} · ${g.ha === "H" ? "Home" : "Away"} · ${g.type}`));
     upEl.append(r);
   });
-  $("h-sched").textContent = `Full schedule (${S.games.length}) →`;
+  $("h-sched").textContent = "Full schedule →";
 
   // Season snapshot
   const counted = doneGames().filter((g) => g.type !== "Scrimmage" || S.settings.includeScrim);
@@ -1019,7 +1019,8 @@ $("l-end").onclick = endGame;
 // ---------------------------------------------------------------------------
 function openSchedule() {
   const list = S.games.slice().sort(byDate), today = todayStr();
-  openSheet("Schedule", `${list.length} entries · tap a game to open it`, (s) => {
+  const left = list.filter((g) => !g.cancelled && g.status !== "done" && g.date >= today).length;
+  openSheet("Schedule", `${left} game${left === 1 ? "" : "s"} remaining · tap a game to open it`, (s) => {
     const l = el("div", "");
     list.forEach((g) => {
       const tag = g.cancelled ? "Cancelled" : g.status === "live" ? "Live" : g.type;
@@ -1086,7 +1087,7 @@ function gameForm(orig) {
 // Game Log (all games)
 // ---------------------------------------------------------------------------
 function openGames() {
-  const list = doneGames();
+  const list = doneGames().reverse(); // in order played, first game at the top
   openSheet("Game log", list.length ? `${list.length} game${list.length > 1 ? "s" : ""} · tap one to see it` : "", (s) => {
     if (list.length) {
       s.append(btn("save", "Export for scouting report", exportCSV),
@@ -1451,8 +1452,8 @@ function pcGameLog(c) {
   const games = countedGames();
   if (!games.length) { c.append(el("p", "help", "No saved games yet.")); return; }
   const pr = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`), d = (v) => (v == null ? "—" : v);
-  const w = el("div", "pc-stack", pcCard("Game Log", "newest first", `<div class="ss-scroll" style="margin:0"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>STL</th><th>TO</th><th>FG</th><th>3PT</th><th>FT</th></tr></thead><tbody>
-    ${games.map((g) => { const b = gameStats(g); return `<tr data-g="${esc(g.id)}" class="${g.sb || g.partial ? "part" : ""}"><td>${fmtShort(g.date)}<span class="op">${esc(g.opp)}${g.sb ? " · ⚠ scorebook" : g.partial ? " · ⚠ partial" : ""}</span></td>
+  const w = el("div", "pc-stack", pcCard("Game Log", "in order played", `<div class="ss-scroll" style="margin:0"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>STL</th><th>TO</th><th>FG</th><th>3PT</th><th>FT</th></tr></thead><tbody>
+    ${games.slice().reverse().map((g) => { const b = gameStats(g); return `<tr data-g="${esc(g.id)}" class="${g.sb || g.partial ? "part" : ""}"><td>${fmtShort(g.date)}<span class="op">${esc(g.opp)}${g.sb ? " · ⚠ scorebook" : g.partial ? " · ⚠ partial" : ""}</span></td>
       <td class="gs">${f1(gameScoreOf(g))}</td><td class="b">${d(b.pts)}</td><td>${d(b.ast)}</td><td>${d(b.reb)}</td><td>${d(b.stl)}</td><td>${d(b.to)}</td><td>${pr(b.fgm, b.fga)}</td><td>${pr(b.tpm, b.tpa)}</td><td>${pr(b.ftm, b.fta)}</td></tr>`; }).join("")}
     </tbody></table></div><div class="bd"><p class="help" style="margin:0">GmSc = Game Score: one number for his whole game (10 = solid, 15+ = great). Tap a game to see its box score, shot chart and plays. Swipe the table sideways for more.</p></div>`, ""));
   c.append(w);
@@ -1464,8 +1465,10 @@ function pcSplits(c) {
   if (!games.length) { c.append(el("p", "help", "Splits show up after the first game is saved.")); return; }
   const X = computeSeason(games, statPlays, gameStats), F = X.fast;
   const ms = (x) => `${x.a ? Math.round((100 * x.m) / x.a) + "%" : "—"} <small>${x.m}/${x.a}</small>`;
-  const sp = (lab, a, b) => `<div class="ss-split"><div class="a">${a}</div><div class="lab">${lab}</div><div class="b">${b}</div></div>`;
-  let H = pcCard("Fast break vs half court", "", `<div class="ss-split head"><div style="text-align:right">Fast break</div><div></div><div>Half court</div></div>` +
+  const sp = (lab, a, b) => `<div class="ss-split"><div class="sa">${a}</div><div class="lab">${lab}</div><div class="sb">${b}</div></div>`;
+  const pcol = (t, sum, body) => colCard("sp:" + t, t, sum, body, "pc-card");
+  const pcs = (x) => (x.a ? Math.round((100 * x.m) / x.a) + "%" : "—");
+  let H = pcol("Fast break vs half court", `FG ${pcs(F.shoot[0])} on the break · ${pcs(F.shoot[1])} half court`, `<div class="ss-split head"><div style="text-align:right">Fast break</div><div></div><div>Half court</div></div>` +
     sp("Shooting", ms(F.shoot[0]), ms(F.shoot[1])) + sp("Assists", F.ast[0], F.ast[1]) + sp("Turnovers", F.to[0], F.to[1]) + sp("Fouls drawn", F.fd[0], F.fd[1]));
   // By quarter (live games with shooting and free throws tracked; overtime left out).
   const live = games.filter((g) => !g.sb && (!g.trk || (g.trk.shoot !== false && g.trk.ft !== false)));
@@ -1477,20 +1480,22 @@ function pcSplits(c) {
         to: pl.filter((p) => p.type === "to").length, ast: pl.filter((p) => p.type === "ast" && !p.f.hk && p.f.res > 0).length };
     });
     const n = live.length, e = Q.slice(0, 3).reduce((o, q) => ({ pts: o.pts + q.pts, m: o.m + q.m, a: o.a + q.a, to: o.to + q.to, ast: o.ast + q.ast }), { pts: 0, m: 0, a: 0, to: 0, ast: 0 }), q4 = Q[3];
-    H += pcCard("4th quarter vs Q1–3", "per quarter", `<div class="ss-split head"><div style="text-align:right">4th quarter</div><div></div><div>Q1–Q3</div></div>` +
+    H += pcol("4th quarter vs Q1–3", `${(q4.pts / n).toFixed(1)} pts in the 4th vs ${(e.pts / (3 * n)).toFixed(1)} in Q1–3 (per quarter)`, `<div class="ss-split head"><div style="text-align:right">4th quarter</div><div></div><div>Q1–Q3</div></div>` +
       sp("Points", (q4.pts / n).toFixed(1), (e.pts / (3 * n)).toFixed(1)) + sp("FG%", ms({ m: q4.m, a: q4.a }), ms({ m: e.m, a: e.a })) +
       sp("Turnovers", (q4.to / n).toFixed(1), (e.to / (3 * n)).toFixed(1)) + sp("Assists", (q4.ast / n).toFixed(1), (e.ast / (3 * n)).toFixed(1)) +
       `<p class="help" style="margin:8px 0 0">Per quarter, from ${n} game${n === 1 ? "" : "s"}. Overtime isn't included.</p>`);
     const per = Q.map((q) => q.pts / n), mx = Math.max(...per, 0.1);
-    H += pcCard("Points by quarter", "per game", `<div class="pc-qtr">${per.map((v, i) => `<div><b>${v.toFixed(1)}</b><i style="height:${Math.round((v / mx) * 80)}px"></i><span>Q${i + 1}</span></div>`).join("")}</div>`);
+    H += pcol("Points by quarter", per.map((v, i) => `Q${i + 1} ${v.toFixed(1)}`).join(" · ") + " per game", `<div class="pc-qtr">${per.map((v, i) => `<div><b>${v.toFixed(1)}</b><i style="height:${Math.round((v / mx) * 80)}px"></i><span>Q${i + 1}</span></div>`).join("")}</div>`);
   }
   // Vs each opponent.
   const by = {};
   games.forEach((g) => { const k = oppKey(g); (by[k] = by[k] || []).push(gameStats(g)); });
   const av = (l, k) => { const h = l.filter((b) => b[k] != null); return h.length ? f1(h.reduce((t, b) => t + b[k], 0) / h.length) : "—"; };
-  H += pcCard("Vs each opponent", "", `<div class="ss-scroll" style="margin:0"><table class="ss-tbl"><thead><tr><th>Opponent</th><th>GP</th><th>PPG</th><th>APG</th></tr></thead><tbody>
-    ${Object.entries(by).map(([k, l]) => `<tr><td>${esc(k)}</td><td>${l.length}</td><td class="b">${av(l, "pts")}</td><td>${av(l, "ast")}</td></tr>`).join("")}</tbody></table></div>`, "");
-  c.append(el("div", "pc-stack", H));
+  H += pcol("Vs each opponent", `${Object.keys(by).length} opponent${Object.keys(by).length === 1 ? "" : "s"} so far`, `<div class="ss-scroll" style="margin:0 -14px"><table class="ss-tbl"><thead><tr><th>Opponent</th><th>GP</th><th>PPG</th><th>APG</th></tr></thead><tbody>
+    ${Object.entries(by).map(([k, l]) => `<tr><td>${esc(k)}</td><td>${l.length}</td><td class="b">${av(l, "pts")}</td><td>${av(l, "ast")}</td></tr>`).join("")}</tbody></table></div>`);
+  const stack = el("div", "pc-stack", H);
+  c.append(colAllBar(stack), stack);
+  wireCols(stack);
 }
 
 // ---- Share card: a trading-card image (drawn on a canvas) sent through the phone's share sheet.
@@ -1552,6 +1557,34 @@ async function openShareCard() {
 }
 
 // ---------------------------------------------------------------------------
+// Collapsible sections: a tappable header with a one-line summary; tap to open.
+// Which sections are open is remembered on this phone.
+// ---------------------------------------------------------------------------
+let colOpen = new Set();
+try { colOpen = new Set(JSON.parse(localStorage.getItem("pgOpen") || "[]")); } catch {}
+const saveCol = () => { try { localStorage.setItem("pgOpen", JSON.stringify([...colOpen])); } catch {} };
+// key: unique id for remembering; cls: "ss-card" (stats look) or "pc-card" (navy header look).
+function colCard(key, title, summary, body, cls = "ss-card") {
+  const head = cls === "pc-card"
+    ? `<button type="button" class="hd col-h" aria-expanded="false"><span>${title}<small>${summary}</small></span><i class="chev">▾</i></button>`
+    : `<button type="button" class="col-h" aria-expanded="false"><span><b>${title}</b><small>${summary}</small></span><i class="chev">▾</i></button>`;
+  return `<section class="${cls} col" data-k="${esc(key)}">${head}<div class="col-b${cls === "pc-card" ? " bd" : ""}">${body}</div></section>`;
+}
+function wireCols(root) {
+  const set = (sec, open) => { sec.classList.toggle("open", open); sec.querySelector(".col-h").setAttribute("aria-expanded", open); };
+  root.querySelectorAll(".col").forEach((sec) => {
+    const k = sec.dataset.k; set(sec, colOpen.has(k));
+    sec.querySelector(".col-h").onclick = () => { const o = !sec.classList.contains("open"); set(sec, o); o ? colOpen.add(k) : colOpen.delete(k); saveCol(); };
+  });
+}
+function colAllBar(root) {
+  const bar = el("div", "col-all");
+  const go = (open) => { root.querySelectorAll(".col").forEach((sec) => { sec.classList.toggle("open", open); sec.querySelector(".col-h").setAttribute("aria-expanded", open); open ? colOpen.add(sec.dataset.k) : colOpen.delete(sec.dataset.k); }); saveCol(); };
+  bar.append(btn("", "Open all", () => go(true)), btn("", "Close all", () => go(false)));
+  return bar;
+}
+
+// ---------------------------------------------------------------------------
 // Season Stats (Phase 3) — approved design: "Season Stats Mockup"
 // ---------------------------------------------------------------------------
 let ssMode = "pg";
@@ -1565,9 +1598,12 @@ function seasonStatsInto(s, rerender) {
   const P = (m, a) => (a ? Math.round((100 * m) / a) : null);
   const pctS = (x) => (x.a ? `${P(x.m, x.a)}%` : "—");
   const row = (label, v, o = {}) => `<div class="ss-row"><div>${label}${o.note ? `<small>${o.note}</small>` : ""}</div><div class="v">${v}${o.em ? `<em>${o.em}</em>` : ""}</div>${o.bar != null ? `<div class="ss-meter${o.gold ? " g" : ""}"><i style="width:${Math.max(0, Math.min(100, o.bar))}%"></i></div>` : ""}</div>`;
-  const card = (title, note, body) => `<section class="ss-card"><h2>${title}${note ? `<small>${note}</small>` : ""}</h2>${body}</section>`;
+  // Each section: tappable header with a one-line summary; the note (e.g. "per game") opens the body.
+  // Each section: tappable header with a one-line summary (SUM below); its note (e.g. "per game") shows inside.
+  let SUM = {};
+  const card = (title, note, body) => colCard("ss:" + title, title, SUM[title] || note || "", (note ? `<p class="ss-note" style="padding-top:0">${note}</p>` : "") + body);
   const mrow = (label, x, o = {}) => row(label, pctS(x), { em: `${x.m} / ${x.a}`, bar: x.a ? P(x.m, x.a) : 0, ...o });
-  const split = (lab, a, b) => `<div class="ss-split"><div class="a">${a}</div><div class="lab">${lab}</div><div class="b">${b}</div></div>`;
+  const split = (lab, a, b) => `<div class="ss-split"><div class="sa">${a}</div><div class="lab">${lab}</div><div class="sb">${b}</div></div>`;
   const unit = pg ? "per game" : "total", gl = (n) => `${n} game${n === 1 ? "" : "s"}`;
   const gameLbl = (g) => `${fmtShort(g.date)} · ${g.opp.replace(/^(vs|@)\s+/, "")}`;
 
@@ -1578,6 +1614,21 @@ function seasonStatsInto(s, rerender) {
     s.append(seg);
     s.append(el("div", "ss-hero", [["PTS", "PPG", X.C.pts], ["AST", "APG", X.C.ast], ["REB", "RPG", X.C.reb], ["STL", "SPG", X.C.stl]]
       .map(([t, p, c]) => `<div><b>${avg(c)}</b><span>${pg ? p : t}</span></div>`).join("")));
+    const pc = (x) => (x.a ? Math.round((100 * x.m) / x.a) + "%" : "—");
+    SUM = {
+      Efficiency: X.eff ? `TS ${X.eff.ts != null ? X.eff.ts.toFixed(1) + "%" : "—"} · Game Score ${X.eff.gs != null ? X.eff.gs.toFixed(1) : "—"}` : "",
+      Shooting: `FG ${pc(X.shoot.fg)} · 3PT ${pc(X.shoot.three)} · FT ${pc(X.shoot.ft)}`,
+      "Shot types": X.types.filter(([, x]) => x.a).map(([l, x]) => `${l} ${x.m}/${x.a}`).join(" · ") || "No shot types picked yet",
+      "Shot diet": X.diet.map((d) => `${d.name === "At the rim" ? "Rim" : d.name === "Mid-range" ? "Mid" : "3PT"} ${d.share != null ? d.share + "%" : "—"}`).join(" · ") + " of shots",
+      Playmaking: `${avg(X.play.ast)} ast${pg ? " per game" : ""} · AST/TO ${X.play.ato != null ? X.play.ato.toFixed(1) : "—"}`,
+      "Fast break vs half court": `FG ${pc(X.fast.shoot[0])} on the break · ${pc(X.fast.shoot[1])} half court`,
+      Turnovers: `${avg(X.tos.all)}${pg ? " per game" : " total"} · ${X.tos.unforced} unforced`,
+      Fouls: `${avg(X.fouls.pf)} committed · ${avg(X.fouls.fd)} drawn${pg ? " per game" : ""}`,
+      Defense: `${avg(X.def.stl)} stl · ${avg(X.def.reb)} reb${pg ? " per game" : ""}`,
+      "Defensive impact": `${avg(X.def.disrupt)} disruptions${pg ? " per game" : ""}`,
+      "Career highs": X.highs.map(([, h, k]) => `${h ? h.s[k] : "—"} ${k}`).join(" · "),
+      "Game by game": `${gl(X.n)} · tap to see each one`,
+    };
     const E = X.eff, H = [];
     if (E) H.push(card("Efficiency", gl(E.n),
       row("True Shooting %", E.ts != null ? E.ts.toFixed(1) + "%" : "—", { note: "Scoring efficiency counting 3s and free throws. Around 50% is solid for high school.", bar: E.ts }) +
@@ -1631,9 +1682,9 @@ function seasonStatsInto(s, rerender) {
       row("Points allowed on shots he defended", avg(Df.allowed), { note: `${Df.guarded} shot${Df.guarded === 1 ? "" : "s"} defended${Df.guarded ? ` · ${(Df.allowed.t / Df.guarded).toFixed(2)} points per shot` : ""}` })));
     H.push(card("Career highs", "", `<div class="ss-tri">${X.highs.map(([l, h, k]) => `<div><b>${h ? h.s[k] : "—"}</b><span>${l}</span><small>${h ? esc(gameLbl(h.g)) : ""}</small></div>`).join("")}</div>`));
     const pr = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`), d = (v) => (v == null ? "—" : v);
-    H.push(card("Game by game", "newest first · tap a game",
+    H.push(card("Game by game", "in order played · tap a game",
       `<div class="ss-scroll"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>STL</th><th>TO</th><th>FG</th><th>3PT</th><th>FT</th><th>TS%</th></tr></thead><tbody>` +
-      games.map((g) => {
+      games.slice().reverse().map((g) => {
         const b = gameStats(g), gs = X.gs[g.id], tsa = b.fga != null && b.fta != null ? b.fga + 0.44 * b.fta : 0;
         const ts = b.pts != null && tsa ? Math.round((100 * b.pts) / (2 * tsa)) + "%" : "—";
         return `<tr data-g="${esc(g.id)}" class="${g.sb || g.partial ? "part" : ""}"><td>${fmtShort(g.date)}<span class="op">${esc(g.opp)}${g.sb ? " · ⚠ scorebook" : g.partial ? " · ⚠ partial" : ""}</span></td>
@@ -1641,7 +1692,8 @@ function seasonStatsInto(s, rerender) {
           <td>${pr(b.fgm, b.fga)}</td><td>${pr(b.tpm, b.tpa)}</td><td>${pr(b.ftm, b.fta)}</td><td>${ts}</td></tr>`;
       }).join("") + `</tbody></table></div><p class="ss-note">Swipe sideways for more columns.</p>`));
     const wrap = el("div", "", H.join("")); wrap.style.cssText = "display:flex;flex-direction:column;gap:12px";
-    s.append(wrap);
+    s.append(colAllBar(wrap), wrap);
+    wireCols(wrap);
     wrap.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = rerender === openSeasonStats ? () => openGame(r.dataset.g, "season") : leaveCard(() => openGame(r.dataset.g, "card"))));
     s.append(el("p", "ss-ex", `Each average uses only the games where that stat was tracked.${X.nSb ? ` ${X.nSb} game${X.nSb === 1 ? " was" : "s were"} entered from a scorebook, so ${X.nSb === 1 ? "it counts" : "they count"} only toward the stats written down.` : ""}${X.shoot.fouledMiss ? ` Fouled misses aren't counted as attempts.` : ""}`));
   }
