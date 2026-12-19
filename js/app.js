@@ -11,6 +11,9 @@ import {
 } from "./data.js";
 import { computeSeason } from "./season.js";
 
+// This season's team level (shown on Home and Season Stats).
+const SEASON_LABEL = "2026–27 JV";
+
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
@@ -311,7 +314,7 @@ function renderHome() {
   const p = S.profile || {};
   $("h-av").innerHTML = avatarHTML(p);
   $("h-name").textContent = p.name || "Player";
-  $("h-sub").textContent = [p.position || "Point Guard", "David Brearley", "2026–27"].join(" · ");
+  $("h-sub").textContent = [p.position || "Point Guard", "David Brearley", SEASON_LABEL].join(" · ");
   syncBadge();
   renderTestBox();
 
@@ -1318,7 +1321,7 @@ function openSeasonStats() {
   const unit = pg ? "per game" : "total", gl = (n) => `${n} game${n === 1 ? "" : "s"}`;
   const gameLbl = (g) => `${fmtShort(g.date)} · ${g.opp.replace(/^(vs|@)\s+/, "")}`;
 
-  openSheet("Season Stats", `${esc(name)} · ${gl(X.n)} · scrimmages ${S.settings.includeScrim ? "counted" : "not counted"}`, (s) => {
+  openSheet("Season Stats", `${esc(name)} · ${SEASON_LABEL} · ${gl(X.n)} · scrimmages ${S.settings.includeScrim ? "counted" : "not counted"}`, (s) => {
     if (!X.n) { s.append(el("p", "help", "No saved games yet. Stats show up here after the first game is saved.")); return; }
     const seg = el("div", "seg");
     [["pg", "Per game"], ["tot", "Season totals"]].forEach(([m, l]) => { const b = btn("", l, () => { ssMode = m; openSeasonStats(); }); b.setAttribute("aria-pressed", m === ssMode); seg.append(b); });
