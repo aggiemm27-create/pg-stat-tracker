@@ -1153,6 +1153,7 @@ function openGame(gid, fromSched = false) {
         playList(s, g.id, () => openGame(gid, fromSched));
       }
     }
+    if (!g.sb || g.sbStats) s.append(btn("ghost", "Share game card", () => openShareCard(g.id)));
     if (VIEW_KEY) return; // son's view-only card: no editing below
     s.append(btn("ghost", hasScore(g) ? "Edit final score" : "Enter final score", () => openScore(g.id, fromSched)));
     if (fromSched === true) s.append(btn("ghost", "Edit game details (date, time, opponent)", () => gameForm(g)));
@@ -1376,7 +1377,7 @@ function openPlayerCard(tab, restore = false) {
       pcTab = "ov"; pcScroll = ovScroll; ovScroll = 0; openPlayerCard(null, true);
     };
     hero.querySelector(".pc-circ").setAttribute("aria-label", pcTab === "ov" ? "Back to Home" : "Back to Overview");
-    hero.querySelector('[data-a="share"]').onclick = openShareCard;
+    hero.querySelector('[data-a="share"]').onclick = () => openShareCard();
     hero.querySelector('[data-a="edit"]').onclick = leaveCard(() => openPlayer(backToCard));
     // Son's view-only card: no Back to Home, no Edit player.
     if (VIEW_KEY) { hero.querySelector(".pc-circ").style.visibility = "hidden"; hero.querySelector('[data-a="edit"]').remove(); }
@@ -1513,12 +1514,14 @@ function pcSplits(c) {
 
 // ---- Share card: a trading-card image (drawn on a canvas) sent through the phone's share sheet.
 function loadImg(src) { return new Promise((ok) => { if (!src) return ok(null); const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }); }
-async function drawShareCard() {
+// gm: a game for a one-game card (opponent, date, final score, his line); null = season card.
+async function drawShareCard(gm = null) {
   const p = S.profile || {}, games = countedGames(), box = games.map((g) => gameStats(g));
   const avgK = (k) => { const h = box.filter((b) => b[k] != null); return h.length ? (h.reduce((n, b) => n + b[k], 0) / h.length).toFixed(1) : "—"; };
   const pr = games.filter(prfOK), prf = pr.length ? (pr.reduce((n, g) => n + gameStats(g).pts + assistPts(g.id), 0) / pr.length).toFixed(1) : "—";
+  const gb = gm ? gameStats(gm) : null, dv = (v) => (v == null ? "—" : String(v));
   try { await document.fonts.ready; } catch {}
-  const Wd = 1000, Ht = 1400, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
+  const Wd = 1000, Ht = gm ? 1600 : 1400, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
   const x = c.getContext("2d"), gold = "#f2b705", navy = "#0b2a5b", D = '"Barlow Condensed","Arial Narrow",Arial,sans-serif', B = '"Source Sans 3",Arial,sans-serif';
   const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
   x.fillStyle = gold; rr(0, 0, Wd, Ht, 56); x.fill();
@@ -1529,34 +1532,62 @@ async function drawShareCard() {
   x.beginPath(); x.moveTo(430, 380); x.lineTo(1090, 380); x.moveTo(760, 50); x.lineTo(760, 710); x.stroke(); x.globalAlpha = 1;
   x.fillStyle = gold; x.font = `700 34px ${B}`; x.textBaseline = "top"; x.textAlign = "left"; x.fillText(SEASON_LABEL.toUpperCase(), 64, 60);
   x.textAlign = "right"; x.fillText("DAVID BREARLEY", Wd - 64, 60);
+  // one-game banner: opponent, date, final score
+  const sh = gm ? 120 : 0; // everything below moves down on a game card
+  if (gm) {
+    x.textAlign = "left"; x.fillStyle = "#ffffff"; let fo = 76; x.font = `800 ${fo}px ${D}`;
+    const opp = gm.opp.replace(/\s+(HS|High School)$/i, "").toUpperCase();
+    while (x.measureText(opp).width > Wd - 128 && fo > 44) { fo -= 4; x.font = `800 ${fo}px ${D}`; }
+    x.fillText(opp, 64, 112);
+    x.fillStyle = "#a9bbdb"; x.font = `700 36px ${B}`; x.fillText(fmtLong(gm.date).toUpperCase(), 64, 196);
+    if (hasScore(gm)) { x.textAlign = "right"; x.fillStyle = gold; x.font = `800 64px ${D}`; x.fillText(scoreText(gm), Wd - 64, 186); }
+  }
   // photo area
-  const ph = await loadImg(p.cutout || p.photo), top = 120, bottom = 1000;
+  const ph = await loadImg(p.cutout || p.photo), top = 120 + sh, bottom = 1000 + sh;
   if (ph && p.cutout) { const h = bottom - top, w = (ph.width / ph.height) * h; x.drawImage(ph, (Wd - w) / 2, bottom - h, w, h); }
-  else if (ph) { x.save(); x.beginPath(); x.arc(Wd / 2, 560, 300, 0, Math.PI * 2); x.clip(); x.drawImage(ph, Wd / 2 - 300, 260, 600, 600); x.restore(); x.strokeStyle = gold; x.lineWidth = 14; x.beginPath(); x.arc(Wd / 2, 560, 300, 0, Math.PI * 2); x.stroke(); }
-  else { x.fillStyle = gold; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `800 420px ${D}`; x.fillText(`#${p.number || "—"}`, Wd / 2, 580); }
+  else if (ph) { const cy = 560 + sh; x.save(); x.beginPath(); x.arc(Wd / 2, cy, 300, 0, Math.PI * 2); x.clip(); x.drawImage(ph, Wd / 2 - 300, cy - 300, 600, 600); x.restore(); x.strokeStyle = gold; x.lineWidth = 14; x.beginPath(); x.arc(Wd / 2, cy, 300, 0, Math.PI * 2); x.stroke(); }
+  else { x.fillStyle = gold; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `800 420px ${D}`; x.fillText(`#${p.number || "—"}`, Wd / 2, 580 + sh); }
   // name bar
-  x.fillStyle = gold; x.fillRect(24, 1000, Wd - 48, 190);
+  x.fillStyle = gold; x.fillRect(24, 1000 + sh, Wd - 48, 190);
   x.fillStyle = navy; x.textAlign = "center"; x.textBaseline = "alphabetic";
   let fs = 112; x.font = `800 ${fs}px ${D}`; const nm = (p.name || "Mark Ward Jr.").toUpperCase();
   while (x.measureText(nm).width > Wd - 120 && fs > 60) { fs -= 4; x.font = `800 ${fs}px ${D}`; }
-  x.fillText(nm, Wd / 2, 1108);
-  x.font = `700 38px ${B}`; x.fillText([`#${p.number || "—"}`, (p.position || "Point Guard").toUpperCase(), p.grade && p.grade.toUpperCase()].filter(Boolean).join(" · "), Wd / 2, 1162);
+  x.fillText(nm, Wd / 2, 1108 + sh);
+  x.font = `700 38px ${B}`; x.fillText([`#${p.number || "—"}`, (p.position || "Point Guard").toUpperCase(), p.grade && p.grade.toUpperCase()].filter(Boolean).join(" · "), Wd / 2, 1162 + sh);
   // stat row
-  [["PPG", avgK("pts")], ["APG", avgK("ast")], ["RPG", avgK("reb")], ["PRF", prf]].forEach(([l, v], i) => {
+  const row = gm ? [["PTS", dv(gb.pts)], ["AST", dv(gb.ast)], ["REB", dv(gb.reb)], ["STL", dv(gb.stl)]]
+    : [["PPG", avgK("pts")], ["APG", avgK("ast")], ["RPG", avgK("reb")], ["PRF", prf]];
+  row.forEach(([l, v], i) => {
     const cx = 64 + ((Wd - 128) / 4) * (i + 0.5);
-    x.fillStyle = "#ffffff"; x.font = `800 88px ${D}`; x.fillText(v, cx, 1290);
-    x.fillStyle = "#a9bbdb"; x.font = `700 30px ${B}`; x.fillText(l, cx, 1336);
+    x.fillStyle = "#ffffff"; x.font = `800 88px ${D}`; x.fillText(v, cx, 1290 + sh);
+    x.fillStyle = "#a9bbdb"; x.font = `700 30px ${B}`; x.fillText(l, cx, 1336 + sh);
   });
+  if (gm) { // shooting line
+    const pr2 = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`);
+    x.fillStyle = gold; x.font = `700 40px ${B}`;
+    x.fillText(`FG ${pr2(gb.fgm, gb.fga)}  ·  3PT ${pr2(gb.tpm, gb.tpa)}  ·  FT ${pr2(gb.ftm, gb.fta)}`, Wd / 2, 1530);
+  }
   x.restore();
   return c;
 }
-async function openShareCard() {
+// gid: open on that game's one-game card; otherwise the season card. A switch flips between them.
+async function openShareCard(gid = null) {
+  const games = countedGames(); // newest first
+  let mode = gid ? "game" : "season", pick = gid || (games[0] && games[0].id), canvas = null;
   const ov = el("div", "pc-ovl", `<p class="pc-ovl-msg">Making the card…</p>`); document.body.append(ov);
   const close = () => ov.remove();
-  let canvas;
-  try { canvas = await drawShareCard(); } catch (e) { ov.querySelector("p").textContent = "Couldn't make the card."; setTimeout(close, 1500); return; }
-  const url = canvas.toDataURL("image/png");
-  ov.innerHTML = `<img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div><p class="pc-ovl-msg"></p>`;
+  const draw = async () => {
+    const gm = mode === "game" ? games.find((g) => g.id === pick) || null : null;
+    try { canvas = await drawShareCard(gm); } catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the card.</p>`; setTimeout(close, 1500); return; }
+    const url = canvas.toDataURL("image/png");
+    ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="season" aria-pressed="${mode === "season"}">Season</button><button type="button" data-m="game" aria-pressed="${mode === "game"}"${games.length ? "" : " disabled"}>One game</button></div>
+      ${mode === "game" ? `<select class="pc-ovl-pick" aria-label="Pick a game">${games.map((g) => `<option value="${esc(g.id)}"${g.id === pick ? " selected" : ""}>${esc(fmtShort(g.date) + " · " + g.opp)}${hasScore(g) ? " · " + esc(scoreText(g)) : ""}</option>`).join("")}</select>` : ""}
+      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div><p class="pc-ovl-msg"></p>`;
+    ov.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { if (b.disabled) return; mode = b.dataset.m; draw(); }));
+    const sel = ov.querySelector(".pc-ovl-pick"); if (sel) sel.onchange = () => { pick = sel.value; draw(); };
+    wire();
+  };
+  const wire = () => {
   ov.querySelector(".cl").onclick = close;
   ov.querySelector(".sh").onclick = async () => {
     const msg = ov.querySelector(".pc-ovl-msg");
@@ -1567,6 +1598,8 @@ async function openShareCard() {
       else msg.textContent = "Press and hold the card, then choose Save or Share.";
     } catch (e) { if (e && e.name !== "AbortError") msg.textContent = "Press and hold the card, then choose Save or Share."; }
   };
+  };
+  draw();
 }
 
 // ---------------------------------------------------------------------------
