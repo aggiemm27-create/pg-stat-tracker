@@ -239,3 +239,21 @@ canvas.chart{cursor:default}
 .ss-tbl .op{display:block;font-size:.76rem;color:var(--muted)}
 .ss-tbl td.b{font-weight:700} .ss-tbl td.gs{font-weight:700;color:var(--off)}
 .ss-tbl tr.part td{color:var(--muted)}
+
+/* Shot Zones (Phase 3) */
+.sz-legend{display:flex;align-items:center;gap:8px;font-size:.78rem;color:var(--muted);margin-top:-8px}
+.sz-legend i{flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,#4f7fcf,#efe4cc 66%,#e0532d)}
+.sz-areas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.sz-area{background:var(--surface);border:1.5px solid var(--line);border-radius:12px;padding:10px 8px;text-align:center}
+.sz-area b{display:block;font-family:var(--display);font-size:1.9rem;line-height:1}
+.sz-area span{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700}
+.sz-area small{display:block;font-size:.8rem;color:var(--muted);margin-top:4px}
+.sz-row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.2em 3em;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:.95rem}
+.sz-row .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden}
+.sz-row .bar i{display:block;height:100%}
+.sz-row .n{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.sz-row .pct{font-family:var(--display);font-weight:700;font-size:1.15rem;text-align:right}
+.sz-row.none{color:var(--muted)}
+.sz-detail{background:var(--surface);border:2px solid var(--gold);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.sz-detail b{font-family:var(--display);font-size:1.3rem}
+.sz-detail div{font-size:.92rem}
