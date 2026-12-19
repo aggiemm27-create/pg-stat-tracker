@@ -112,7 +112,7 @@ export function playText(p) {
     case "ast": return j(`${f.hk ? "Hockey assist" : "Assist"} · ${f.res ? "scored " + f.res : "teammate missed"}`, [f.bp && "Bounce", f.fb && "Fast Break"]);
     case "to": return j("TO · " + f.kind, [f.forced && "Forced", f.fb && "Fast Break", f.kind === "Offensive Foul" && "counts as foul"]);
     case "fd": return j("Foul drawn · " + (f.how === "dribble" ? "off the dribble" : "off the ball"), [f.fb && "Fast Break"]);
-    case "fc": return j("Foul · " + (f.smart ? "smart" : "not smart"), [f.sh ? "Shooting" : "Floor", f.fb && "Fast Break"]);
+    case "fc": return j("Foul" + (f.smart === true ? " · smart" : f.smart === false ? " · not smart" : ""), [f.sh ? "Shooting" : "Floor", f.fb && "Fast Break"]);
     case "opp": return `Opp. ${f.cat.toLowerCase()} · ${f.stop ? "stopped" : "scored on"}`;
     default: return SIMPLE[p.type] || p.type;
   }

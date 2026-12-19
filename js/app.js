@@ -501,23 +501,36 @@ function reopen() {
   const last = lp[lp.length - 1], grp = lp.filter((p) => p.g === last.g), p = grp[0];
   const back = () => closeSheet(false);
   if (p.type !== "shot") return editPlay(p, back);
-  const sub = `Reopened · ${p.q}`, fts = grp.filter((x) => x.type === "ft");
+  const sub = `Reopened · ${p.q}`;
   const done = () => { closeSheet(false); toast("Changes saved", false); };
   const edit = { close: back, del: () => { grp.forEach(delPlay); closeSheet(false); toast("Play deleted", false); } };
+  const save = shotEditSave(p, done, (f, again) => shotSheet(f, again, edit, sub));
+  shotSheet(p.f, save, edit, sub);
+}
+// Saving an edited shot. Turning Fouled on attaches his free throws: ones already
+// logged right after the shot (same quarter) are linked; if there are none, the free
+// throw screen opens. Turning Fouled off removes that shot's free throws.
+function shotEditSave(p, done, reshow) {
   const save = (f) => {
-    // Fouled newly turned on: ask for the free throws and attach them to this shot.
+    const grp = groupOf(p), fts = grp.filter((x) => x.type === "ft");
     if (f.fo && !p.f.fo && !fts.length) {
-      return ftPrompt(f.res === "make" ? 1 : ZM[f.zone].p, { ...p, f }, () => shotSheet(f, save, edit, sub), (list) => {
+      const n = f.res === "make" ? 1 : ZM[f.zone].p;
+      const list = gamePlays(p.gameId).filter((x) => x.type !== "period"), i = list.indexOf(p), after = [];
+      for (let j = i + 1; j < list.length && after.length < n && loneFT(list[j]) && list[j].q === p.q; j++) after.push(list[j]);
+      if (after.length) {
+        after.forEach((x, k) => { x.g = p.g; x.f = { ...x.f, i: k + 1, n: after.length }; writePlay(x); });
+        updPlay(p, { f }); return done();
+      }
+      return ftPrompt(n, { ...p, f }, () => reshow(f, save), (newFts) => {
         updPlay(p, { f });
-        list.forEach((ft) => savePlay({ ...ft, id: newId("plays"), gameId: p.gameId, ts: stamp(), g: p.g }));
+        newFts.forEach((ft, k) => savePlay({ ...ft, q: p.q, id: newId("plays"), gameId: p.gameId, ts: p.ts + (k + 1) / 100, g: p.g }));
         done();
       });
     }
-    // Fouled turned off: the free throws from that foul go too.
     if (!f.fo && p.f.fo) fts.forEach(delPlay);
     updPlay(p, { f }); done();
   };
-  shotSheet(p.f, save, edit, sub);
+  return save;
 }
 $("l-reopen").onclick = reopen;
 $("l-nextq").onclick = () => {
@@ -555,7 +568,12 @@ function chips(defs, st, cls = "") {
   return w;
 }
 const optLabel = () => el("div", "opt", "Optional details");
-const editHelp = (edit) => (edit ? el("p", "help", "Change anything, then tap the result to save. The current result is outlined.") : null);
+const editHelp = (edit) => (edit ? el("p", "help", "Change any detail and tap Save changes. Tapping a different result also saves. The current result is outlined.") : null);
+// Editing: saves the changed details and keeps the current result.
+function saveChangesBtn(s, edit, getF, save) {
+  if (!edit) return;
+  s.append(btn("save", "Save changes", () => save(getF())));
+}
 function deleteBtn(s, edit) {
   if (!edit) return;
   if (edit.extra) edit.extra(s);
@@ -583,6 +601,7 @@ function shotSheet(pre, save, edit, sub) {
       s.append(optLabel(), chips([{ id: "fb", label: "Fast Break" }, { id: "t0", label: ty[0], ex: "t" }, { id: "t1", label: ty[1], ex: "t" }, { id: "as", label: "Assisted" }], st));
       const h = editHelp(edit); if (h) s.append(h);
       const go = (r) => save({ zone: st.zone, res: r, fb: st.fb, st: st.t0 ? 0 : st.t1 ? 1 : null, as: st.as, fo: st.fo });
+      saveChangesBtn(s, edit, () => ({ zone: st.zone, res: st.res, fb: st.fb, st: st.t0 ? 0 : st.t1 ? 1 : null, as: st.as, fo: st.fo }), save);
       const bg = el("div", "bigs two");
       const mkB = cur(btn("big mk", "", () => go("make")), edit && st.res === "make");
       const msB = cur(btn("big ms", "", () => go("miss")), edit && st.res === "miss");
@@ -629,6 +648,7 @@ function astSheet(pre, save, edit, sub) {
     s.append(optLabel(), chips([{ id: "hk", label: "Hockey" }, { id: "bp", label: "Bounce Pass" }, { id: "fb", label: "Fast Break" }], st));
     const h = editHelp(edit); if (h) s.append(h);
     const go = (r) => save({ res: r, hk: st.hk, bp: st.bp, fb: st.fb });
+    saveChangesBtn(s, edit, () => ({ res: pre.res, hk: st.hk, bp: st.bp, fb: st.fb }), save);
     const bg = el("div", "bigs two");
     bg.append(cur(btn("big mk", "SCORED 2", () => go(2)), edit && pre.res === 2), cur(btn("big mk", "SCORED 3", () => go(3)), edit && pre.res === 3));
     bg.append(cur(btn("big sm nt full", "Teammate missed", () => go(0)), edit && pre.res === 0));
@@ -641,6 +661,7 @@ function toSheet(pre, save, edit, sub) {
   openSheet(edit ? "Edit turnover" : "Turnover", sub, (s) => {
     s.append(optLabel(), chips([{ id: "forced", label: "Forced" }, { id: "fb", label: "Fast Break" }], st));
     const h = editHelp(edit); if (h) s.append(h);
+    saveChangesBtn(s, edit, () => ({ kind: pre.kind, forced: st.forced, fb: st.fb }), save);
     const g = el("div", "tgrid");
     TURNOVERS.forEach((k) => g.append(cur(btn("big " + (k === "Offensive Foul" ? "of" : "nt"), k, () => save({ kind: k, forced: st.forced, fb: st.fb })), edit && pre.kind === k)));
     s.append(g); deleteBtn(s, edit);
@@ -653,6 +674,7 @@ function fdSheet(pre, save, edit, sub, withFT = false) {
   openSheet(edit ? "Edit foul drawn" : "Foul drawn", sub, (s) => {
     s.append(optLabel(), chips([{ id: "fb", label: "Fast Break" }], st));
     const h = editHelp(edit); if (h) s.append(h);
+    saveChangesBtn(s, edit, () => ({ how: pre.how, fb: st.fb }), save);
     const bg = el("div", "bigs");
     if (withFT) {
       const ftB = btn("big sm nt fo full", "", () => { st.ft = !st.ft; label(); });
@@ -673,9 +695,11 @@ function fcSheet(pre, save, edit, sub) {
   openSheet(edit ? "Edit foul" : "Foul committed", sub, (s) => {
     s.append(optLabel(), chips([{ id: "sh", label: "Shooting Foul" }, { id: "fb", label: "Fast Break" }], st));
     const h = editHelp(edit); if (h) s.append(h);
+    saveChangesBtn(s, edit, () => ({ smart: pre.smart ?? null, sh: st.sh, fb: st.fb }), save);
     const bg = el("div", "bigs");
     bg.append(cur(btn("big df", "SMART FOUL<small>Stopped an easy basket</small>", () => save({ smart: true, sh: st.sh, fb: st.fb })), edit && pre.smart === true),
-      cur(btn("big ms", "NOT SMART<small>Reach, gamble, lazy</small>", () => save({ smart: false, sh: st.sh, fb: st.fb })), edit && pre.smart === false));
+      cur(btn("big ms", "NOT SMART<small>Reach, gamble, lazy</small>", () => save({ smart: false, sh: st.sh, fb: st.fb })), edit && pre.smart === false),
+      cur(btn("big sm nt full", "NEITHER<small>Just a foul</small>", () => save({ smart: null, sh: st.sh, fb: st.fb })), edit && pre.smart == null));
     s.append(bg); deleteBtn(s, edit);
   }, sheetOpts(edit));
 }
@@ -851,7 +875,7 @@ function editPlay(p, back) {
   const edit = { close: back, del: () => { delPlay(p); done("Play deleted"); }, extra };
   const save = (f) => { updPlay(p, { f }); done("Changes saved"); };
   switch (p.type) {
-    case "shot": return shotSheet(p.f, save, edit, sub);
+    case "shot": return shotSheet(p.f, shotEditSave(p, () => done("Changes saved"), (f, again) => shotSheet(f, again, edit, sub)), edit, sub);
     case "ast": return astSheet(p.f, save, edit, sub);
     case "to": return toSheet(p.f, save, edit, sub);
     case "fd": return fdSheet(p.f, save, edit, sub);
@@ -1258,7 +1282,7 @@ async function exportCSV() {
         p.type === "ast" ? result : "", p.type === "ast" ? yes(f.hk) : "", p.type === "ast" ? yes(f.bp) : "",
         p.type === "to" ? f.kind : "", p.type === "to" ? yes(f.forced) : "",
         p.type === "fd" ? (f.how === "dribble" ? "Off the dribble" : "Off the ball") : "",
-        p.type === "fc" ? (f.smart ? "Yes" : "No") : "", p.type === "fc" ? yes(f.sh) : "",
+        p.type === "fc" ? (f.smart === true ? "Yes" : f.smart === false ? "No" : "Neither") : "", p.type === "fc" ? yes(f.sh) : "",
         p.type === "opp" ? f.cat : "", p.type === "opp" ? yes(f.stop) : "", fin]);
     });
   });
