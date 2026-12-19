@@ -85,3 +85,10 @@ export async function serverCheck(gameIds) {
 export async function protectStorage() {
   try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
 }
+
+// Read one document (from the database, or this phone's saved copy when offline).
+// Returns the data, null if it doesn't exist, or undefined if it can't be read.
+export async function fetchDoc(col, id) {
+  try { const d = await getDoc(doc(db, col, id)); return d.exists() ? d.data() : null; }
+  catch { try { const d = await getDocFromCache(doc(db, col, id)); return d.exists() ? d.data() : null; } catch { return undefined; } }
+}
