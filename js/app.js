@@ -349,7 +349,7 @@ function renderHome() {
     r.append(el("div", "d", fmtShort(g.date)), el("div", "o", esc(g.opp)), el("div", "m", `${timeLabel(g.time)} · ${g.ha === "H" ? "Home" : "Away"} · ${g.type}`));
     upEl.append(r);
   });
-  $("h-sched").textContent = `Full schedule (${S.games.length}) →`;
+  $("h-sched").textContent = "Full schedule →";
 
   // Season snapshot
   const counted = doneGames().filter((g) => g.type !== "Scrimmage" || S.settings.includeScrim);
@@ -1019,7 +1019,8 @@ $("l-end").onclick = endGame;
 // ---------------------------------------------------------------------------
 function openSchedule() {
   const list = S.games.slice().sort(byDate), today = todayStr();
-  openSheet("Schedule", `${list.length} entries · tap a game to open it`, (s) => {
+  const left = list.filter((g) => !g.cancelled && g.status !== "done" && g.date >= today).length;
+  openSheet("Schedule", `${left} game${left === 1 ? "" : "s"} remaining · tap a game to open it`, (s) => {
     const l = el("div", "");
     list.forEach((g) => {
       const tag = g.cancelled ? "Cancelled" : g.status === "live" ? "Live" : g.type;
@@ -1086,7 +1087,7 @@ function gameForm(orig) {
 // Game Log (all games)
 // ---------------------------------------------------------------------------
 function openGames() {
-  const list = doneGames();
+  const list = doneGames().reverse(); // in order played, first game at the top
   openSheet("Game log", list.length ? `${list.length} game${list.length > 1 ? "s" : ""} · tap one to see it` : "", (s) => {
     if (list.length) {
       s.append(btn("save", "Export for scouting report", exportCSV),
@@ -1451,8 +1452,8 @@ function pcGameLog(c) {
   const games = countedGames();
   if (!games.length) { c.append(el("p", "help", "No saved games yet.")); return; }
   const pr = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`), d = (v) => (v == null ? "—" : v);
-  const w = el("div", "pc-stack", pcCard("Game Log", "newest first", `<div class="ss-scroll" style="margin:0"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>STL</th><th>TO</th><th>FG</th><th>3PT</th><th>FT</th></tr></thead><tbody>
-    ${games.map((g) => { const b = gameStats(g); return `<tr data-g="${esc(g.id)}" class="${g.sb || g.partial ? "part" : ""}"><td>${fmtShort(g.date)}<span class="op">${esc(g.opp)}${g.sb ? " · ⚠ scorebook" : g.partial ? " · ⚠ partial" : ""}</span></td>
+  const w = el("div", "pc-stack", pcCard("Game Log", "in order played", `<div class="ss-scroll" style="margin:0"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>STL</th><th>TO</th><th>FG</th><th>3PT</th><th>FT</th></tr></thead><tbody>
+    ${games.slice().reverse().map((g) => { const b = gameStats(g); return `<tr data-g="${esc(g.id)}" class="${g.sb || g.partial ? "part" : ""}"><td>${fmtShort(g.date)}<span class="op">${esc(g.opp)}${g.sb ? " · ⚠ scorebook" : g.partial ? " · ⚠ partial" : ""}</span></td>
       <td class="gs">${f1(gameScoreOf(g))}</td><td class="b">${d(b.pts)}</td><td>${d(b.ast)}</td><td>${d(b.reb)}</td><td>${d(b.stl)}</td><td>${d(b.to)}</td><td>${pr(b.fgm, b.fga)}</td><td>${pr(b.tpm, b.tpa)}</td><td>${pr(b.ftm, b.fta)}</td></tr>`; }).join("")}
     </tbody></table></div><div class="bd"><p class="help" style="margin:0">GmSc = Game Score: one number for his whole game (10 = solid, 15+ = great). Tap a game to see its box score, shot chart and plays. Swipe the table sideways for more.</p></div>`, ""));
   c.append(w);
@@ -1631,9 +1632,9 @@ function seasonStatsInto(s, rerender) {
       row("Points allowed on shots he defended", avg(Df.allowed), { note: `${Df.guarded} shot${Df.guarded === 1 ? "" : "s"} defended${Df.guarded ? ` · ${(Df.allowed.t / Df.guarded).toFixed(2)} points per shot` : ""}` })));
     H.push(card("Career highs", "", `<div class="ss-tri">${X.highs.map(([l, h, k]) => `<div><b>${h ? h.s[k] : "—"}</b><span>${l}</span><small>${h ? esc(gameLbl(h.g)) : ""}</small></div>`).join("")}</div>`));
     const pr = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`), d = (v) => (v == null ? "—" : v);
-    H.push(card("Game by game", "newest first · tap a game",
+    H.push(card("Game by game", "in order played · tap a game",
       `<div class="ss-scroll"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>STL</th><th>TO</th><th>FG</th><th>3PT</th><th>FT</th><th>TS%</th></tr></thead><tbody>` +
-      games.map((g) => {
+      games.slice().reverse().map((g) => {
         const b = gameStats(g), gs = X.gs[g.id], tsa = b.fga != null && b.fta != null ? b.fga + 0.44 * b.fta : 0;
         const ts = b.pts != null && tsa ? Math.round((100 * b.pts) / (2 * tsa)) + "%" : "—";
         return `<tr data-g="${esc(g.id)}" class="${g.sb || g.partial ? "part" : ""}"><td>${fmtShort(g.date)}<span class="op">${esc(g.opp)}${g.sb ? " · ⚠ scorebook" : g.partial ? " · ⚠ partial" : ""}</span></td>
