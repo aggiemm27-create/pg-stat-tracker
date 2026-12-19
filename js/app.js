@@ -9,6 +9,7 @@ import {
   ptsOf, pfOf, playText, statsFromPlays, boxCells, seasonSnapshot,
   fmtLong, fmtShort, timeLabel, to24, to12, todayStr,
 } from "./data.js";
+import { computeSeason } from "./season.js";
 
 // ---------------------------------------------------------------------------
 // State
@@ -1098,6 +1099,7 @@ function openGames() {
   }, { back: home, backLabel: "Home" });
 }
 $("h-log").onclick = openGames;
+$("h-season").onclick = () => openSeasonStats();
 
 let chartQ = { gid: null, q: "All" };
 function shotChart(s, g) {
@@ -1142,10 +1144,106 @@ function openGame(gid, fromSched = false) {
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
       saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null, score: null });
-      (fromSched === "home" ? home : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
+      (fromSched === "home" ? home : fromSched === "season" ? openSeasonStats : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
     });
     del.style.marginTop = "auto"; s.append(del);
-  }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
+  }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched === "season" ? { back: () => openSeasonStats(), backLabel: "Season Stats" }
+    : fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
+}
+
+// ---------------------------------------------------------------------------
+// Season Stats (Phase 3) — approved design: "Season Stats Mockup"
+// ---------------------------------------------------------------------------
+let ssMode = "pg";
+const countedGames = () => doneGames().filter((g) => g.type !== "Scrimmage" || S.settings.includeScrim);
+function openSeasonStats() {
+  const games = countedGames();
+  const X = computeSeason(games, statPlays, gameStats), pg = ssMode === "pg";
+  const name = (S.profile && S.profile.name) || "Mark Ward Jr.";
+  const avg = (c) => (!c || !c.g ? "—" : pg ? (c.t / c.g).toFixed(1) : String(c.t));
+  const P = (m, a) => (a ? Math.round((100 * m) / a) : null);
+  const pctS = (x) => (x.a ? `${P(x.m, x.a)}%` : "—");
+  const row = (label, v, o = {}) => `<div class="ss-row"><div>${label}${o.note ? `<small>${o.note}</small>` : ""}</div><div class="v">${v}${o.em ? `<em>${o.em}</em>` : ""}</div>${o.bar != null ? `<div class="ss-meter${o.gold ? " g" : ""}"><i style="width:${Math.max(0, Math.min(100, o.bar))}%"></i></div>` : ""}</div>`;
+  const card = (title, note, body) => `<section class="ss-card"><h2>${title}${note ? `<small>${note}</small>` : ""}</h2>${body}</section>`;
+  const mrow = (label, x, o = {}) => row(label, pctS(x), { em: `${x.m} / ${x.a}`, bar: x.a ? P(x.m, x.a) : 0, ...o });
+  const split = (lab, a, b) => `<div class="ss-split"><div class="a">${a}</div><div class="lab">${lab}</div><div class="b">${b}</div></div>`;
+  const unit = pg ? "per game" : "total", gl = (n) => `${n} game${n === 1 ? "" : "s"}`;
+  const gameLbl = (g) => `${fmtShort(g.date)} · ${g.opp.replace(/^(vs|@)\s+/, "")}`;
+
+  openSheet("Season Stats", `${esc(name)} · ${gl(X.n)} · scrimmages ${S.settings.includeScrim ? "counted" : "not counted"}`, (s) => {
+    if (!X.n) { s.append(el("p", "help", "No saved games yet. Stats show up here after the first game is saved.")); return; }
+    const seg = el("div", "seg");
+    [["pg", "Per game"], ["tot", "Season totals"]].forEach(([m, l]) => { const b = btn("", l, () => { ssMode = m; openSeasonStats(); }); b.setAttribute("aria-pressed", m === ssMode); seg.append(b); });
+    s.append(seg);
+    s.append(el("div", "ss-hero", [["PTS", "PPG", X.C.pts], ["AST", "APG", X.C.ast], ["REB", "RPG", X.C.reb], ["STL", "SPG", X.C.stl]]
+      .map(([t, p, c]) => `<div><b>${avg(c)}</b><span>${pg ? p : t}</span></div>`).join("")));
+    const E = X.eff, H = [];
+    if (E) H.push(card("Efficiency", gl(E.n),
+      row("True Shooting %", E.ts != null ? E.ts.toFixed(1) + "%" : "—", { note: "Scoring efficiency counting 3s and free throws. Around 50% is solid for high school.", bar: E.ts }) +
+      row("Effective FG %", E.efg != null ? E.efg.toFixed(1) + "%" : "—", { note: "Field goal % with extra credit for 3s", bar: E.efg }) +
+      row("Game Score", E.gs != null ? E.gs.toFixed(1) : "—", { note: `Per game. 10 = solid game, 15+ = great.${E.gsBest ? ` Best: ${E.gsBest.v.toFixed(1)} ${esc(gameLbl(E.gsBest.g))}` : ""}` }) +
+      row("Assist Ratio", E.ar != null ? E.ar.toFixed(1) : "—", { note: "Of plays he finished, % that ended in an assist", bar: E.ar }) +
+      row("Turnover %", E.tov != null ? E.tov.toFixed(1) + "%" : "—", { note: "Of plays he finished, % that ended in a turnover. Lower is better.", bar: E.tov }) +
+      row("Free Throw Rate", E.ftr != null ? E.ftr.toFixed(2) : "—", { note: "Free throw attempts per shot. Higher = attacking the rim more" })));
+    const Sh = X.shoot;
+    H.push(card("Shooting", gl(Sh.games),
+      mrow("Field goals", Sh.fg) + mrow("3-pointers", Sh.three) + mrow("Free throws", Sh.ft) +
+      row("And-1s", Sh.and1) + row("Air balls", Sh.air) +
+      row("Self-created makes", pctS(Sh.self), { note: `${Sh.self.m} of ${Sh.self.a} made shots were unassisted`, bar: Sh.self.a ? P(Sh.self.m, Sh.self.a) : 0 })));
+    H.push(card("Shot types", "makes / attempts", X.types.map(([l, x]) => mrow(l, x, { gold: true })).join("") +
+      `<p class="ss-note">Only shots where a type was picked.</p>`));
+    H.push(card("Shot diet", "where his shots come from", X.diet.map((d) =>
+      row(d.name, d.share != null ? d.share + "%" : "—", { em: d.pps != null ? `${d.pps.toFixed(2)} pts/shot` : "", note: `${d.d} · ${d.m}/${d.a}`, bar: d.share || 0, gold: true })).join("") +
+      `<p class="ss-note">Points per shot: 1.00+ is a good shot for him.</p>`));
+    const Pl = X.play;
+    H.push(card("Playmaking", unit,
+      row("Assists", avg(Pl.ast)) +
+      row("Assist-to-turnover", Pl.ato != null ? Pl.ato.toFixed(1) : "—", { note: `From the ${gl(Pl.atoGames)} where both were tracked` }) +
+      row("Points created by assists", avg(Pl.created), { note: `Teammates scored ${Pl.twos} two${Pl.twos === 1 ? "" : "s"} and ${Pl.threes} three${Pl.threes === 1 ? "" : "s"} off his passes` }) +
+      row("Hockey assists", avg(Pl.hockey), { note: "The pass before the assist" }) +
+      row("Teammate missed", avg(Pl.tmiss), { note: "Good passes that didn't become assists" }) +
+      row("Potential assists", avg(Pl.potential), { note: "Assists + teammate missed" }) +
+      row("Assist conversion", pctS(Pl.conv), { note: `${Pl.conv.m} of ${Pl.conv.a} potential assists were scored`, bar: Pl.conv.a ? P(Pl.conv.m, Pl.conv.a) : 0 })));
+    const F = X.fast, ms = (x) => `${x.a ? P(x.m, x.a) + "%" : "—"} <small>${x.m}/${x.a}</small>`;
+    H.push(card("Fast break vs half court", "",
+      `<div class="ss-split head"><div style="text-align:right">Fast break</div><div></div><div>Half court</div></div>` +
+      split("Shooting", ms(F.shoot[0]), ms(F.shoot[1])) + split("Assists", F.ast[0], F.ast[1]) +
+      split("Turnovers", F.to[0], F.to[1]) + split("Fouls drawn", F.fd[0], F.fd[1])));
+    const TO = X.tos;
+    H.push(card("Turnovers", unit, row("Turnovers", avg(TO.all)) +
+      `<div class="ss-duo"><div><b>${TO.forced}</b><span>Forced</span></div><div class="bad"><b>${TO.unforced}</b><span>Unforced</span></div></div>` +
+      TO.types.map(([k, n]) => row(esc(k), n, { bar: TO.n ? Math.round((100 * n) / TO.n) : 0 })).join("")));
+    const Fo = X.fouls;
+    H.push(card("Fouls", unit,
+      row("Fouls drawn", avg(Fo.fd), { note: `${Fo.dribble} off the dribble · ${Fo.ball} off the ball` }) +
+      row("Fouls committed", avg(Fo.pf), { note: Fo.off ? `Includes ${Fo.off} offensive foul${Fo.off === 1 ? "" : "s"}` : "" }) +
+      `<div class="ss-tri"><div class="good"><b>${Fo.smart}</b><span>Smart</span></div><div><b>${Fo.neither}</b><span>Neither</span></div><div class="bad" style="color:var(--miss)"><b style="color:var(--miss)">${Fo.notSmart}</b><span>Not smart</span></div></div>` +
+      `<div class="ss-duo"><div><b>${Fo.shooting}</b><span>Shooting fouls</span></div><div><b>${Fo.floor}</b><span>Floor fouls</span></div></div>`));
+    const Df = X.def;
+    H.push(card("Defense", unit,
+      row("Steals", avg(Df.stl)) + row("Deflections", avg(Df.defl)) + row("Charges taken", avg(Df.chg)) +
+      row("Rebounds", avg(Df.reb), { note: `${Df.orb} offensive · ${Df.drb} defensive (season)` }) +
+      `<div class="ss-row"><div>Shots he defended<small>How often he stopped the shot</small></div><div class="v"></div></div>` +
+      `<div class="ss-tri">${Df.opp.map(([l, x]) => `<div class="good"><b>${x.a ? P(x.m, x.a) + "%" : "—"}</b><span>${l}</span><small>${x.m} of ${x.a}</small></div>`).join("")}</div>`));
+    H.push(card("Defensive impact", unit,
+      row("Disruptions", avg(Df.disrupt), { note: "Steals + deflections + charges" }) +
+      row("Points allowed on shots he defended", avg(Df.allowed), { note: `${Df.guarded} shot${Df.guarded === 1 ? "" : "s"} defended${Df.guarded ? ` · ${(Df.allowed.t / Df.guarded).toFixed(2)} points per shot` : ""}` })));
+    H.push(card("Career highs", "", `<div class="ss-tri">${X.highs.map(([l, h, k]) => `<div><b>${h ? h.s[k] : "—"}</b><span>${l}</span><small>${h ? esc(gameLbl(h.g)) : ""}</small></div>`).join("")}</div>`));
+    const pr = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`), d = (v) => (v == null ? "—" : v);
+    H.push(card("Game by game", "newest first · tap a game",
+      `<div class="ss-scroll"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>STL</th><th>TO</th><th>FG</th><th>3PT</th><th>FT</th><th>TS%</th></tr></thead><tbody>` +
+      games.map((g) => {
+        const b = gameStats(g), gs = X.gs[g.id], tsa = b.fga != null && b.fta != null ? b.fga + 0.44 * b.fta : 0;
+        const ts = b.pts != null && tsa ? Math.round((100 * b.pts) / (2 * tsa)) + "%" : "—";
+        return `<tr data-g="${esc(g.id)}" class="${g.sb || g.partial ? "part" : ""}"><td>${fmtShort(g.date)}<span class="op">${esc(g.opp)}${g.sb ? " · ⚠ scorebook" : g.partial ? " · ⚠ partial" : ""}</span></td>
+          <td class="gs">${gs != null ? gs.toFixed(1) : "—"}</td><td class="b">${d(b.pts)}</td><td>${d(b.ast)}</td><td>${d(b.reb)}</td><td>${d(b.stl)}</td><td>${d(b.to)}</td>
+          <td>${pr(b.fgm, b.fga)}</td><td>${pr(b.tpm, b.tpa)}</td><td>${pr(b.ftm, b.fta)}</td><td>${ts}</td></tr>`;
+      }).join("") + `</tbody></table></div><p class="ss-note">Swipe sideways for more columns.</p>`));
+    const wrap = el("div", "", H.join("")); wrap.style.cssText = "display:flex;flex-direction:column;gap:12px";
+    s.append(wrap);
+    wrap.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = () => openGame(r.dataset.g, "season")));
+    s.append(el("p", "ss-ex", `Each average uses only the games where that stat was tracked.${X.nSb ? ` ${X.nSb} game${X.nSb === 1 ? " was" : "s were"} entered from a scorebook, so ${X.nSb === 1 ? "it counts" : "they count"} only toward the stats written down.` : ""}${X.shoot.fouledMiss ? ` Fouled misses aren't counted as attempts.` : ""}`));
+  }, { back: home, backLabel: "Home" });
 }
 
 // ---------------------------------------------------------------------------
