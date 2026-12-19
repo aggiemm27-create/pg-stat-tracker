@@ -1,7 +1,7 @@
 // PG Stat Tracker — screens and behavior.
 import {
   auth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
-  setErrorHandler, newId, put, merge, remove, putMany, watch, removeMany, serverCheck, protectStorage,
+  setErrorHandler, newId, put, merge, remove, putMany, watch, removeMany, serverCheck, protectStorage, fetchDoc,
 } from "./firebase.js";
 import {
   ZONES, ZM, W, H, BX, BY, R3, classify, shotTypes, TURNOVERS, SIMPLE, CATS, SEED_SCHEDULE,
@@ -13,6 +13,8 @@ import { computeSeason } from "./season.js";
 
 // This season's team level (shown on Home and Season Stats).
 const SEASON_LABEL = "2026–27 JV";
+// Son's view-only card: opened as card.html?k=<private key>. No sign-in; read-only.
+const VIEW_KEY = new URLSearchParams(location.search).get("k") || null;
 
 // ---------------------------------------------------------------------------
 // State
@@ -92,7 +94,8 @@ $("li-forgot").onclick = async () => {
   catch (err) { $("li-err").textContent = "Couldn't send the reset email: " + (err.message || err.code); }
 };
 
-onAuthStateChanged(auth, (user) => {
+if (VIEW_KEY) setTimeout(startViewer, 0); // after the rest of this file has loaded
+else onAuthStateChanged(auth, (user) => {
   S.unsubs.forEach((u) => u()); S.unsubs = [];
   S.user = user;
   if (!user) { S.routed = false; show("v-login"); return; }
@@ -181,6 +184,7 @@ function applyScheduleUpdate() {
 function afterData() {
   if (!S.loaded.games || !S.loaded.plays) return;
   applyScheduleUpdate();
+  queueShare();
   if (!S.routed) {
     S.routed = true;
     show(liveGame() ? "v-live" : "v-home");
@@ -557,7 +561,7 @@ function closeSheet(cancelled) {
   $("sheet").hidden = true; sel = null; draw();
   if (cancelled) toast("Cancelled · nothing logged", false);
 }
-const home = () => { closeSheet(false); show("v-home"); };
+const home = () => { if (VIEW_KEY) return openPlayerCard(); closeSheet(false); show("v-home"); };
 
 function chips(defs, st, cls = "") {
   const w = el("div", "chips");
@@ -1140,13 +1144,16 @@ function openGame(gid, fromSched = false) {
     }
     if (g.sb) {
       s.append(el("p", "help", "No play-by-play for scorebook games. Blank boxes weren't tracked."));
-      s.append(btn("ghost", "Edit scorebook numbers", () => openScorebook(g.id, fromSched)));
+      if (!VIEW_KEY) s.append(btn("ghost", "Edit scorebook numbers", () => openScorebook(g.id, fromSched)));
     } else {
       gameExtras(s, g);
       shotChart(s, g);
-      s.append(el("div", "secttl", "Plays · tap any play to fix it or change its quarter"));
-      playList(s, g.id, () => openGame(gid, fromSched));
+      if (!VIEW_KEY) {
+        s.append(el("div", "secttl", "Plays · tap any play to fix it or change its quarter"));
+        playList(s, g.id, () => openGame(gid, fromSched));
+      }
     }
+    if (VIEW_KEY) return; // son's view-only card: no editing below
     s.append(btn("ghost", hasScore(g) ? "Edit final score" : "Enter final score", () => openScore(g.id, fromSched)));
     if (fromSched === true) s.append(btn("ghost", "Edit game details (date, time, opponent)", () => gameForm(g)));
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
@@ -1367,6 +1374,8 @@ function openPlayerCard(tab, restore = false) {
     hero.querySelector(".pc-circ").onclick = home;
     hero.querySelector('[data-a="share"]').onclick = openShareCard;
     hero.querySelector('[data-a="edit"]').onclick = leaveCard(() => openPlayer(backToCard));
+    // Son's view-only card: no Back to Home, no Edit player.
+    if (VIEW_KEY) { hero.querySelector(".pc-circ").style.visibility = "hidden"; hero.querySelector('[data-a="edit"]').remove(); }
     const tabs = el("nav", "pc-tabs");
     [["ov", "Overview"], ["st", "Stats"], ["gl", "Game Log"], ["sp", "Splits"]].forEach(([id, l]) => {
       const b = btn("", l, () => { pcTab = id; openPlayerCard(); }); b.setAttribute("aria-selected", id === pcTab); tabs.append(b);
@@ -1582,6 +1591,100 @@ function colAllBar(root) {
   const go = (open) => { root.querySelectorAll(".col").forEach((sec) => { sec.classList.toggle("open", open); sec.querySelector(".col-h").setAttribute("aria-expanded", open); open ? colOpen.add(sec.dataset.k) : colOpen.delete(sec.dataset.k); }); saveCol(); };
   bar.append(btn("", "Open all", () => go(true)), btn("", "Close all", () => go(false)));
   return bar;
+}
+
+// ---------------------------------------------------------------------------
+// Son's card link (view-only Player Card, no sign-in)
+// Mark's app keeps a copy of the card's data at share/<key> (photos at share/<key>_p).
+// Anyone with the exact link can read it; nothing else in the database is reachable.
+// ---------------------------------------------------------------------------
+const shareUrl = (k) => new URL(`card.html?k=${k}`, location.href.replace(/[?#].*$/, "")).href;
+function newShareKey() { const a = new Uint8Array(18); crypto.getRandomValues(a); return Array.from(a, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 28); }
+function shareData() {
+  const games = S.rawGames.filter((g) => !g.test && !g.cancelled && (g.status === "done" || g.status === "scheduled"));
+  const done = new Set(games.filter((g) => g.status === "done").map((g) => g.id));
+  const pick = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+  const p = S.profile || {};
+  return {
+    v: 1,
+    profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
+    settings: { includeScrim: !!S.settings.includeScrim },
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled"])),
+    plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
+  };
+}
+let shareTimer = null, lastShared = "", lastPhoto = "";
+function queueShare() {
+  if (VIEW_KEY || !S.settings.shareKey || !S.loaded.profile) return;
+  clearTimeout(shareTimer); shareTimer = setTimeout(publishShare, 2500);
+}
+function publishShare(force = false) {
+  const k = S.settings.shareKey; if (!k || VIEW_KEY) return;
+  const d = shareData(), js = JSON.stringify(d);
+  if (force || js !== lastShared) { lastShared = js; put("share", k, { ...d, updated: Date.now() }); }
+  const p = S.profile || {}, ph = JSON.stringify([p.photo || "", p.cutout || ""]);
+  if (force || ph !== lastPhoto) { lastPhoto = ph; put("share", k + "_p", { photo: p.photo || "", cutout: p.cutout || "" }); }
+}
+function openSonLink() {
+  const k = S.settings.shareKey;
+  openSheet("Son's card link", "A view-only Player Card for his phone", (s) => {
+    if (!k) {
+      s.append(el("p", "help", "This makes a private link to his Player Card. He opens it on his iPhone and adds it to his home screen. He can see the card, his stats, game pages and shot charts, but can't change anything or open the rest of the app. It updates on its own when you save or fix a game."));
+      s.append(el("p", "help", "Anyone who has the link can open it, so send it only to him. You can turn it off any time."));
+      const go = btn("save", "Make the link", () => {
+        const key = newShareKey();
+        S.settings = { ...S.settings, shareKey: key }; merge("settings", "main", { shareKey: key });
+        publishShare(true); openSonLink();
+      });
+      go.style.marginTop = "auto"; s.append(go);
+      return;
+    }
+    const url = shareUrl(k);
+    s.append(el("div", "pc-linkbox", esc(url)));
+    const send = btn("save", "Send it to him", async () => {
+      try { if (navigator.share) { await navigator.share({ title: "Your Player Card", text: "Your Player Card. Open it in Safari, tap Share, then Add to Home Screen.", url }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+      try { await navigator.clipboard.writeText(url); toast("Link copied", false); } catch { toast("Press and hold the link above to copy it", false); }
+    });
+    const copy = btn("ghost", "Copy link", async () => { try { await navigator.clipboard.writeText(url); toast("Link copied", false); } catch { toast("Press and hold the link above to copy it", false); } });
+    s.append(send, copy);
+    s.append(el("div", "secttl", "What he does"));
+    s.append(el("ol", "help", "<li>Open the link in <b>Safari</b>.</li><li>Tap the <b>Share</b> button, then <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open his card from the new home screen icon any time.</li>"));
+    s.append(el("p", "help", "His card updates on its own a few seconds after you save or fix a game (once your phone has a signal)."));
+    const off = armed(btn("ghost danger", "Turn off this link"), "Tap again: the link stops working", () => {
+      remove("share", k); remove("share", k + "_p");
+      S.settings = { ...S.settings, shareKey: null }; merge("settings", "main", { shareKey: null });
+      lastShared = ""; lastPhoto = ""; openSonLink(); toast("Link turned off", false);
+    });
+    off.style.marginTop = "auto"; s.append(off);
+  }, { back: () => openMenu(), backLabel: "More" });
+}
+
+// Son's phone: load the shared copy and show only the Player Card.
+async function startViewer() {
+  document.title = "Player Card";
+  show("v-loading");
+  const msg = (t) => { const v = $("v-loading"); if (v) v.innerHTML = `<p>${esc(t)}</p>`; };
+  const load = async () => {
+    const [d, ph] = await Promise.all([fetchDoc("share", VIEW_KEY), fetchDoc("share", VIEW_KEY + "_p")]);
+    if (d === undefined) return "offline";
+    if (!d) return "gone";
+    S.profile = { ...(d.profile || {}), ...(ph || {}) };
+    S.settings = d.settings || {};
+    S.rawGames = d.games || []; S.rawPlays = d.plays || []; applyFilter();
+    Object.keys(S.loaded).forEach((k) => (S.loaded[k] = true));
+    S.viewUpdated = d.updated || null;
+    return "ok";
+  };
+  const r = await load();
+  if (r === "gone") return msg("This card link isn't active anymore. Ask your dad for a new one.");
+  if (r === "offline") return msg("Can't load the card. Connect to WiFi or data and open it again.");
+  show("v-home"); openPlayerCard("ov");
+  // Refresh when he comes back to the app.
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible") return;
+    const before = JSON.stringify([S.rawGames, S.rawPlays, S.profile]);
+    if ((await load()) === "ok" && JSON.stringify([S.rawGames, S.rawPlays, S.profile]) !== before && !$("sheet").hidden) openPlayerCard(null, true);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1830,6 +1933,7 @@ function openMenu() {
       S.settings = { ...S.settings, includeScrim: !inc }; merge("settings", "main", { includeScrim: !inc }); openMenu();
     }));
     m.append(btn("ghost", "Edit player", () => openPlayer()));
+    m.append(btn("ghost", S.settings.shareKey ? "Son's card link (on)" : "Son's card link", openSonLink));
     m.append(armed(btn("ghost danger", "Sign out"), "Tap again to sign out", async () => { closeSheet(false); S.unsubs.forEach((u) => u()); S.unsubs = []; await signOut(auth); }));
     s.append(m);
     s.append(el("p", "help", `Signed in as ${esc(S.user ? S.user.email : "")}`));
