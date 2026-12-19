@@ -1104,7 +1104,7 @@ function openGames() {
 $("h-log").onclick = openGames;
 // Guarded so a page left over from an older version can't stop the rest of the app.
 if ($("h-season")) $("h-season").onclick = () => openSeasonStats();
-if ($("h-zones")) $("h-zones").onclick = () => openShotZones();
+if ($("h-zones")) $("h-zones").onclick = () => { SZ.back = null; openShotZones(); };
 if ($("h-card")) $("h-card").onclick = () => openPlayerCard();
 
 let chartQ = { gid: null, q: "All" };
@@ -1139,7 +1139,7 @@ function openGame(gid, fromSched = false) {
     }
     if (g.sb) {
       s.append(el("p", "help", "No play-by-play for scorebook games. Blank boxes weren't tracked."));
-      s.append(btn("ghost", "Edit scorebook numbers", () => openScorebook(g.id)));
+      s.append(btn("ghost", "Edit scorebook numbers", () => openScorebook(g.id, fromSched)));
     } else {
       gameExtras(s, g);
       shotChart(s, g);
@@ -1151,11 +1151,11 @@ function openGame(gid, fromSched = false) {
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
       saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null, score: null });
-      (fromSched === "home" ? home : fromSched === "season" ? openSeasonStats : fromSched === "card" ? () => openPlayerCard("gl") : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
+      (fromSched === "home" ? home : fromSched === "season" ? openSeasonStats : fromSched === "card" ? backToCard : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
     });
     del.style.marginTop = "auto"; s.append(del);
   }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched === "season" ? { back: () => openSeasonStats(), backLabel: "Season Stats" }
-    : fromSched === "card" ? { back: () => openPlayerCard("gl"), backLabel: "Game Log" }
+    : fromSched === "card" ? { back: backToCard, backLabel: "Player Card" }
     : fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
 }
 
@@ -1163,7 +1163,7 @@ function openGame(gid, fromSched = false) {
 // Shot Zones (Phase 3) — approved design: "Shot Zones Mockup"
 // ---------------------------------------------------------------------------
 // sel: ids of the checked games (null = every game, "Season"). open: Games dropdown showing.
-const SZ = { sel: null, open: false, view: "heat", pick: null };
+const SZ = { sel: null, open: false, view: "heat", pick: null, back: null }; // back: { fn, label } when opened from another screen
 // FG% -> heat color: blue (cold) through the court's tan (40%, about average) to orange (hot, 60%+).
 function heatColor(p) {
   const c0 = [79, 127, 207], c1 = [239, 228, 204], c2 = [224, 83, 45];
@@ -1301,7 +1301,7 @@ function openShotZones(keepScroll = false) {
     }).join("") + `<p class="help" style="margin-top:6px">Stopped ÷ shots he guarded.</p>`));
     const fouled = shots.length - att.length;
     s.append(el("p", "help", `Fouled misses aren't counted as attempts${fouled ? ` (${fouled} left out here)` : ""}. Air balls count as misses. Scrimmages ${S.settings.includeScrim ? "are counted" : "are left out"} (⋯ menu setting).`));
-  }, { back: home, backLabel: "Home" });
+  }, SZ.back ? { back: SZ.back.fn, backLabel: SZ.back.label } : { back: home, backLabel: "Home" });
   if (top) $("sheet").scrollTop = top;
 }
 
@@ -1344,8 +1344,11 @@ function gameExtras(s, g) {
     r("Free Throw Rate", b.fga ? (b.fta / b.fga).toFixed(2) : "—", "Free throw attempts per shot") + `</div>`));
 }
 
-let pcTab = "ov";
-function openPlayerCard(tab) {
+let pcTab = "ov", pcScroll = 0;
+// Leaving the card for another screen: remember where it was scrolled, so Back returns to the same spot.
+const leaveCard = (go) => () => { pcScroll = $("sheet").scrollTop; go(); };
+const backToCard = () => openPlayerCard(null, true);
+function openPlayerCard(tab, restore = false) {
   if (tab) pcTab = tab;
   const p = S.profile || {}, name = p.name || "Mark Ward Jr.";
   openSheet("Player Card", null, (s) => {
@@ -1362,15 +1365,17 @@ function openPlayerCard(tab) {
       <div class="pc-photo">${photo}</div>`);
     hero.querySelector(".pc-circ").onclick = home;
     hero.querySelector('[data-a="share"]').onclick = openShareCard;
-    hero.querySelector('[data-a="edit"]').onclick = () => openPlayer(() => openPlayerCard());
+    hero.querySelector('[data-a="edit"]').onclick = leaveCard(() => openPlayer(backToCard));
     const tabs = el("nav", "pc-tabs");
     [["ov", "Overview"], ["st", "Stats"], ["gl", "Game Log"], ["sp", "Splits"]].forEach(([id, l]) => {
       const b = btn("", l, () => { pcTab = id; openPlayerCard(); }); b.setAttribute("aria-selected", id === pcTab); tabs.append(b);
     });
     const body = el("div", "pc-body");
     s.append(hero, tabs, body);
-    ({ ov: pcOverview, st: (c) => seasonStatsInto(c, () => openPlayerCard("st")), gl: pcGameLog, sp: pcSplits })[pcTab](body);
+    ({ ov: pcOverview, st: (c) => seasonStatsInto(c, () => openPlayerCard("st", true)), gl: pcGameLog, sp: pcSplits })[pcTab](body);
   }, { back: home, backLabel: "Home" });
+  if (restore && pcScroll) { const y = pcScroll; requestAnimationFrame(() => ($("sheet").scrollTop = y)); }
+  pcScroll = 0;
 }
 function pcCard(title, note, inner, cls = "bd") { return `<section class="pc-card"><div class="hd">${title}${note ? `<small>${note}</small>` : ""}</div>${cls ? `<div class="${cls}">${inner}</div>` : inner}</section>`; }
 
@@ -1388,6 +1393,13 @@ function pcOverview(c) {
     <div><span>REB</span><b>${f1(avgK("reb"))}</b><small>High: ${hiK("reb") ?? "—"}</small></div>
     <div><span>AST</span><b>${f1(avgK("ast"))}</b><small>High: ${hiK("ast") ?? "—"}</small></div>
     <div><span>FG%</span><b>${fga ? ((100 * fgm) / fga).toFixed(1) : "—"}</b><small>High: ${fgHi != null ? Math.round(100 * fgHi) + "%" : "—"}</small></div></div>`, "");
+  // Advanced strip (tap -> Stats tab).
+  const X = games.length ? computeSeason(games, statPlays, gameStats) : null, E = X && X.eff;
+  if (E) H += `<button type="button" class="pc-advbtn" aria-label="Advanced stats, open the Stats tab">` + pcCard("Advanced", "tap for all stats", `<div class="pc-strip">
+    <div><span>TS%</span><b>${E.ts != null ? E.ts.toFixed(1) : "—"}</b><small>True shooting</small></div>
+    <div><span>eFG%</span><b>${E.efg != null ? E.efg.toFixed(1) : "—"}</b><small>Effective FG</small></div>
+    <div><span>GmSc</span><b>${E.gs != null ? E.gs.toFixed(1) : "—"}</b><small>Game Score</small></div>
+    <div><span>AST/TO</span><b>${X.play.ato != null ? X.play.ato.toFixed(1) : "—"}</b><small>per turnover</small></div></div>`, "") + `</button>`;
   // Points Responsible For (live games with shooting, free throws and assists tracked).
   const pr = box.filter((x) => prfOK(x.g)).map((x) => ({ ...x, a: assistPts(x.g.id) }));
   if (pr.length) {
@@ -1418,7 +1430,8 @@ function pcOverview(c) {
   }
   // Mini shot chart (season heat map) and recent games.
   const live = games.filter((g) => !g.sb), ids = new Set(live.map((g) => g.id));
-  if (live.length) H += pcCard("Shot Chart", "tap for Shot Zones", `<button type="button" class="pc-mini" aria-label="Open Shot Zones"><canvas></canvas></button><div class="sz-legend" style="margin-top:8px"><span>Cold</span><i></i><span>Hot</span></div>`);
+  const areaLine = X ? X.diet.map((d) => `${d.name === "At the rim" ? "Rim" : d.name === "Mid-range" ? "Mid" : "3PT"} ${d.a ? Math.round((100 * d.m) / d.a) + "%" : "—"} <small>(${d.m}/${d.a})</small>`).join(" · ") : "";
+  if (live.length) H += pcCard("Shot Chart", "tap for Shot Zones", `<button type="button" class="pc-mini" aria-label="Open Shot Zones"><canvas></canvas></button><div class="sz-legend" style="margin-top:8px"><span>Cold</span><i></i><span>Hot</span></div>${areaLine ? `<p class="pc-areas">${areaLine}</p>` : ""}`);
   if (games.length) H += pcCard("Recent Games", "", `<div class="ss-scroll" style="margin:0"><table class="ss-tbl"><thead><tr><th>Game</th><th>GmSc</th><th>PTS</th><th>AST</th><th>REB</th><th>FG</th></tr></thead><tbody>
       ${box.slice(0, 3).map((x) => { const gs = gameScoreOf(x.g), b = x.b; return `<tr data-g="${esc(x.g.id)}"><td>${fmtShort(x.g.date)}<span class="op">${esc(x.g.opp)}</span></td><td class="gs">${f1(gs)}</td><td class="b">${b.pts ?? "—"}</td><td>${b.ast ?? "—"}</td><td>${b.reb ?? "—"}</td><td>${b.fga != null ? `${b.fgm}-${b.fga}` : "—"}</td></tr>`; }).join("")}
       </tbody></table></div><button type="button" class="pc-link">Full game log →</button>`, "");
@@ -1427,10 +1440,11 @@ function pcOverview(c) {
   if (mini) {
     const shots = S.plays.filter((p) => p.type === "shot" && ids.has(p.gameId));
     requestAnimationFrame(() => paintHeat(mini.querySelector("canvas"), zoneStats(shots), null));
-    mini.onclick = () => { SZ.sel = null; SZ.pick = null; SZ.open = false; openShotZones(); };
+    mini.onclick = leaveCard(() => { SZ.sel = null; SZ.pick = null; SZ.open = false; SZ.back = { fn: backToCard, label: "Player Card" }; openShotZones(); });
   }
-  w.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = () => openGame(r.dataset.g, "card")));
+  w.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = leaveCard(() => openGame(r.dataset.g, "card"))));
   const lk = w.querySelector(".pc-link"); if (lk) lk.onclick = () => openPlayerCard("gl");
+  const adv = w.querySelector(".pc-advbtn"); if (adv) adv.onclick = () => openPlayerCard("st");
 }
 
 function pcGameLog(c) {
@@ -1442,7 +1456,7 @@ function pcGameLog(c) {
       <td class="gs">${f1(gameScoreOf(g))}</td><td class="b">${d(b.pts)}</td><td>${d(b.ast)}</td><td>${d(b.reb)}</td><td>${d(b.stl)}</td><td>${d(b.to)}</td><td>${pr(b.fgm, b.fga)}</td><td>${pr(b.tpm, b.tpa)}</td><td>${pr(b.ftm, b.fta)}</td></tr>`; }).join("")}
     </tbody></table></div><div class="bd"><p class="help" style="margin:0">GmSc = Game Score: one number for his whole game (10 = solid, 15+ = great). Tap a game to see its box score, shot chart and plays. Swipe the table sideways for more.</p></div>`, ""));
   c.append(w);
-  w.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = () => openGame(r.dataset.g, "card")));
+  w.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = leaveCard(() => openGame(r.dataset.g, "card"))));
 }
 
 function pcSplits(c) {
@@ -1628,7 +1642,7 @@ function seasonStatsInto(s, rerender) {
       }).join("") + `</tbody></table></div><p class="ss-note">Swipe sideways for more columns.</p>`));
     const wrap = el("div", "", H.join("")); wrap.style.cssText = "display:flex;flex-direction:column;gap:12px";
     s.append(wrap);
-    wrap.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = () => openGame(r.dataset.g, rerender === openSeasonStats ? "season" : "card")));
+    wrap.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = rerender === openSeasonStats ? () => openGame(r.dataset.g, "season") : leaveCard(() => openGame(r.dataset.g, "card"))));
     s.append(el("p", "ss-ex", `Each average uses only the games where that stat was tracked.${X.nSb ? ` ${X.nSb} game${X.nSb === 1 ? " was" : "s were"} entered from a scorebook, so ${X.nSb === 1 ? "it counts" : "they count"} only toward the stats written down.` : ""}${X.shoot.fouledMiss ? ` Fouled misses aren't counted as attempts.` : ""}`));
   }
 }
@@ -1642,7 +1656,7 @@ function openSeasonStats() {
 // Scorebook entry
 // ---------------------------------------------------------------------------
 const SB_FIELDS = [["PTS", "pts"], ["FGM", "fgm"], ["FGA", "fga"], ["3PM", "tpm"], ["3PA", "tpa"], ["FTM", "ftm"], ["FTA", "fta"], ["AST", "ast"], ["TO", "to"], ["REB", "reb"], ["STL", "stl"], ["PF", "pf"]];
-function openScorebook(gid) {
+function openScorebook(gid, origin = false) {
   const choices = S.games.filter((g) => !g.cancelled && (g.status === "scheduled" || (g.status === "done" && g.sb))).sort(byDate);
   let pick = gid || (choices.find((g) => g.date <= todayStr() && g.status === "scheduled") || choices[0] || {}).id;
   const fromGame = !!gid;
@@ -1662,11 +1676,11 @@ function openScorebook(gid) {
       const g = S.games.find((x) => x.id === pick);
       const sbStats = Object.fromEntries(SB_FIELDS.map(([, k]) => [k, val(k)]));
       saveGame({ ...g, status: "done", sb: true, partial: true, trk: null, sbStats, endedAt: Date.now() });
-      if (fromGame) openGame(g.id); else home();
+      if (fromGame) openGame(g.id, origin); else home();
       toast("Saved from scorebook · Partial Stats", false);
     });
     sv.style.marginTop = "auto"; s.append(sv);
-  }, fromGame ? { back: () => openGame(gid), backLabel: "Back" } : { back: home, backLabel: "Home" });
+  }, fromGame ? { back: () => openGame(gid, origin), backLabel: "Back" } : { back: home, backLabel: "Home" });
 }
 
 // ---------------------------------------------------------------------------
