@@ -1101,6 +1101,7 @@ function openGames() {
 $("h-log").onclick = openGames;
 // Guarded so a page left over from an older version can't stop the rest of the app.
 if ($("h-season")) $("h-season").onclick = () => openSeasonStats();
+if ($("h-zones")) $("h-zones").onclick = () => openShotZones();
 
 let chartQ = { gid: null, q: "All" };
 function shotChart(s, g) {
@@ -1150,6 +1151,121 @@ function openGame(gid, fromSched = false) {
     del.style.marginTop = "auto"; s.append(del);
   }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched === "season" ? { back: () => openSeasonStats(), backLabel: "Season Stats" }
     : fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
+}
+
+// ---------------------------------------------------------------------------
+// Shot Zones (Phase 3) — approved design: "Shot Zones Mockup"
+// ---------------------------------------------------------------------------
+const SZ = { game: "season", view: "heat", pick: null };
+// FG% -> heat color: blue (cold) through the court's tan (40%, about average) to orange (hot, 60%+).
+function heatColor(p) {
+  const c0 = [79, 127, 207], c1 = [239, 228, 204], c2 = [224, 83, 45];
+  const t = Math.max(0, Math.min(1, p / 0.6)), [a, b, u] = t < 0.667 ? [c0, c1, t / 0.667] : [c1, c2, (t - 0.667) / 0.333];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * u)).join(",")})`;
+}
+const isAttempt = (p) => !(p.f.fo && p.f.res !== "make");
+function zoneStats(shots) {
+  const o = {}; ZONES.forEach((z) => (o[z.id] = { m: 0, a: 0 }));
+  shots.filter(isAttempt).forEach((p) => { o[p.f.zone].a++; if (p.f.res === "make") o[p.f.zone].m++; });
+  return o;
+}
+function paintHeat(canvas, zs, pick) {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+  if (!w || !h) return;
+  canvas.width = w; canvas.height = h;
+  const css = getComputedStyle(document.documentElement), v = (n) => css.getPropertyValue(n).trim();
+  const ctx = canvas.getContext("2d"), sx = w / W, sy = h / H, px = (x) => (x * sx) / dpr, py = (y) => (y * sy) / dpr;
+  const tint = { lay: [v("--z-lay-a"), v("--z-lay-b")], mid: [v("--z-mid-a"), v("--z-mid-b")], three: [v("--z3-a"), v("--z3-b")] };
+  ctx.setTransform(sx, 0, 0, sy, 0, 0);
+  const st = 1.5, acc = {};
+  for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) {
+    const id = classify(x + st / 2, y + st / 2), z = ZM[id], s = zs[id];
+    ctx.globalAlpha = 1; ctx.fillStyle = tint[z.c][z.alt]; ctx.fillRect(x, y, st + 0.06, st + 0.06);
+    if (s.a) { ctx.globalAlpha = s.a < 3 ? 0.5 : 0.92; ctx.fillStyle = heatColor(s.m / s.a); ctx.fillRect(x, y, st + 0.06, st + 0.06); }
+    if (pick === id) { ctx.globalAlpha = 0.35; ctx.fillStyle = v("--zsel"); ctx.fillRect(x, y, st + 0.06, st + 0.06); }
+    const a = acc[id] || (acc[id] = { x: 0, y: 0, n: 0 }); a.x += x; a.y += y; a.n++;
+  }
+  ctx.globalAlpha = 1; ctx.strokeStyle = v("--cline"); ctx.lineWidth = 1.3;
+  ctx.strokeRect(0.7, 0.7, W - 1.4, H - 1.4); ctx.strokeRect(114, 0, 72, 114);
+  ctx.beginPath(); ctx.arc(150, 114, 36, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(BX - R3, 0); ctx.lineTo(BX - R3, BY); ctx.arc(BX, BY, R3, Math.PI, 0, true); ctx.lineTo(BX + R3, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(132, 22); ctx.lineTo(168, 22); ctx.lineWidth = 2; ctx.stroke();
+  ctx.beginPath(); ctx.lineWidth = 1.3; ctx.arc(BX, BY, 5, 0, Math.PI * 2); ctx.stroke();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = v("--zlabel");
+  const nudge = { PA: [0, 12], LC: [0, -4], RC: [0, -4], LB: [0, -6], RB: [0, -6] };
+  for (const id in acc) {
+    const a = acc[id], nd = nudge[id] || [0, 0], X = px(a.x / a.n + nd[0]), Y = py(a.y / a.n + nd[1]), s = zs[id];
+    if (s.a) {
+      ctx.font = '700 13px "Barlow Condensed",Arial,sans-serif'; ctx.fillText(`${s.m}/${s.a}`, X, Y - 7);
+      ctx.font = '700 11px "Source Sans 3",Arial,sans-serif'; ctx.fillText(`${Math.round((100 * s.m) / s.a)}%`, X, Y + 7);
+    } else { ctx.font = '700 11px "Source Sans 3",-apple-system,Arial,sans-serif'; ctx.globalAlpha = 0.55; ctx.fillText(ZM[id].s, X, Y); ctx.globalAlpha = 1; }
+  }
+}
+function openShotZones() {
+  const all = countedGames().filter((g) => !g.sb); // newest first; scorebook games have no shot spots
+  const pickGames = SZ.game === "season" ? all : SZ.game === "last5" ? all.slice(0, 5) : all.filter((g) => g.id === SZ.game);
+  if (!pickGames.length && SZ.game !== "season") { SZ.game = "season"; return openShotZones(); }
+  const ids = new Set(pickGames.map((g) => g.id)), gById = Object.fromEntries(all.map((g) => [g.id, g]));
+  const shots = S.plays.filter((p) => p.type === "shot" && ids.has(p.gameId));
+  const att = shots.filter(isAttempt), made = att.filter((p) => p.f.res === "make").length, zs = zoneStats(shots);
+  const P = (m, a) => (a ? Math.round((100 * m) / a) : null), gl = (n) => `${n} game${n === 1 ? "" : "s"}`;
+  openSheet("Shot Zones", all.length ? `${gl(pickGames.length)} · ${made} of ${att.length} made${att.length ? ` (${P(made, att.length)}%)` : ""}` : "No games yet", (s) => {
+    if (!all.length) { s.append(el("p", "help", "Shots show up here after the first live-tracked game is saved.")); return; }
+    // Game filter: Season, Last 5 (once there are more than 5), then each game (newest first).
+    const gw = el("div", "chips"), opts = [["season", "Season"]];
+    if (all.length > 5) opts.push(["last5", "Last 5"]);
+    all.forEach((g) => opts.push([g.id, `${g.opp.replace(/^vs\s+/, "vs ").replace(/\s+HS$/, "")} · ${fmtShort(g.date)}`]));
+    opts.forEach(([id, l]) => { const b = btn("chip sm", esc(l), () => { SZ.game = id; SZ.pick = null; openShotZones(); }); b.setAttribute("aria-pressed", id === SZ.game); gw.append(b); });
+    const vw = el("div", "chips");
+    [["heat", "Heat map"], ["dots", "Every shot"]].forEach(([id, l]) => { const b = btn("chip sm", l, () => { SZ.view = id; openShotZones(); }); b.setAttribute("aria-pressed", id === SZ.view); vw.append(b); });
+    const wrap = el("div", "court"), cvs = el("canvas", ""); cvs.setAttribute("aria-label", "Shot zones on a half court. Tap a zone to see its shots.");
+    wrap.append(cvs);
+    s.append(gw, vw, wrap);
+    if (SZ.view === "heat") s.append(el("div", "sz-legend", "<span>Cold</span><i></i><span>Hot</span>"));
+    s.append(el("p", "help", SZ.view === "heat" ? "Tap a zone to see its shots. Light shading = fewer than 3 shots."
+      : "Green dot = made · red X = missed. Tap a zone to see its shots."));
+    requestAnimationFrame(() => (SZ.view === "heat" ? paintHeat(cvs, zs, SZ.pick) : paintCourt(cvs, shots, SZ.pick)));
+    cvs.addEventListener("click", (e) => {
+      const r = cvs.getBoundingClientRect(), id = classify(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H);
+      SZ.pick = SZ.pick === id ? null : id; openShotZones();
+    });
+    // Tapped zone: every shot from there.
+    if (SZ.pick) {
+      const z = ZM[SZ.pick], list = shots.filter((p) => p.f.zone === SZ.pick).sort((a, b) => gById[b.gameId].date.localeCompare(gById[a.gameId].date) || qNum(a.q) - qNum(b.q) || a.ts - b.ts);
+      const za = list.filter(isAttempt), zm = za.filter((p) => p.f.res === "make").length;
+      const box = el("div", "sz-detail", `<b>${esc(z.name)} · ${zm} of ${za.length}${za.length ? ` (${P(zm, za.length)}%)` : ""}</b>`);
+      if (!list.length) box.append(el("div", "", "No shots here yet."));
+      list.forEach((p) => {
+        const g = gById[p.gameId], ty = p.f.st != null ? shotTypes(z)[p.f.st] : "";
+        box.append(el("div", "", esc([`${g.opp} · ${fmtShort(g.date)}`, p.q, p.f.res === "make" ? "Made" : p.f.res === "air" ? "Air ball" : "Missed",
+          ty, p.f.fb && "Fast Break", p.f.as && "Assisted", p.f.fo && (p.f.res === "make" ? "And-1" : "Fouled (not an attempt)")].filter(Boolean).join(" · "))));
+      });
+      s.append(box);
+    }
+    // By area.
+    s.append(el("div", "secttl", "By area"));
+    s.append(el("div", "sz-areas", [["lay", "At the rim"], ["mid", "Mid-range"], ["three", "Three"]].map(([c, l]) => {
+      const a = att.filter((p) => ZM[p.f.zone].c === c), m = a.filter((p) => p.f.res === "make").length, pts = m * (c === "three" ? 3 : 2);
+      return `<div class="sz-area"><span>${l}</span><b>${a.length ? P(m, a.length) + "%" : "—"}</b><small>${m}/${a.length} · ${a.length ? (pts / a.length).toFixed(2) : "—"} pts/shot</small><small>${att.length ? Math.round((100 * a.length) / att.length) : 0}% of shots</small></div>`;
+    }).join("")));
+    // Every zone, most shots first.
+    s.append(el("div", "secttl", "Every zone"));
+    s.append(el("div", "", ZONES.slice().sort((x, y) => zs[y.id].a - zs[x.id].a).map((z) => {
+      const t = zs[z.id], p = P(t.m, t.a);
+      return t.a ? `<div class="sz-row"><span>${z.name}</span><span class="bar"><i style="width:${p}%;background:${heatColor(t.m / t.a)}"></i></span><span class="n">${t.m}/${t.a}</span><span class="pct">${p}%</span></div>`
+        : `<div class="sz-row none"><span>${z.name}</span><span class="bar"></span><span class="n">0/0</span><span class="pct">—</span></div>`;
+    }).join("")));
+    // Defense: opponent shots he guarded (games where defense was tracked).
+    const opp = S.plays.filter((p) => p.type === "opp" && ids.has(p.gameId) && (!gById[p.gameId].trk || gById[p.gameId].trk.def !== false));
+    s.append(el("div", "secttl", "Defense · opponent shots he guarded"));
+    s.append(el("div", "", ["Layup", "Mid", "Three"].map((k) => {
+      const a = opp.filter((p) => p.f.cat === k), st = a.filter((p) => p.f.stop).length, p = P(st, a.length);
+      return `<div class="sz-row ${a.length ? "" : "none"}"><span>${k === "Mid" ? "Mid-range" : k}</span><span class="bar"><i style="width:${p || 0}%;background:var(--def)"></i></span><span class="n">${st}/${a.length}</span><span class="pct">${a.length ? p + "%" : "—"}</span></div>`;
+    }).join("") + `<p class="help" style="margin-top:6px">Stopped ÷ shots he guarded.</p>`));
+    const fouled = shots.length - att.length;
+    s.append(el("p", "help", `Fouled misses aren't counted as attempts${fouled ? ` (${fouled} left out here)` : ""}. Air balls count as misses. Scrimmages ${S.settings.includeScrim ? "are counted" : "are left out"} (⋯ menu setting).`));
+  }, { back: home, backLabel: "Home" });
 }
 
 // ---------------------------------------------------------------------------
