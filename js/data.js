@@ -19,7 +19,7 @@ export const ZONES = [
 export const ZM = Object.fromEntries(ZONES.map((z) => [z.id, z]));
 
 // Court drawing space (stylized half court, basket at top).
-export const W = 300, H = 210, BX = 150, BY = 30, R3 = 112;
+export const W = 300, H = 210, BX = 150, BY = 30, R3 = 121; // 3-pt line at the real HS distance (19'9"), just over the top of the circle
 
 export function classify(x, y) {
   const dx = x - BX, dy = y - BY, d = Math.hypot(dx, dy);
