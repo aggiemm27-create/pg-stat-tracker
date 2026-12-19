@@ -1099,7 +1099,8 @@ function openGames() {
   }, { back: home, backLabel: "Home" });
 }
 $("h-log").onclick = openGames;
-$("h-season").onclick = () => openSeasonStats();
+// Guarded so a page left over from an older version can't stop the rest of the app.
+if ($("h-season")) $("h-season").onclick = () => openSeasonStats();
 
 let chartQ = { gid: null, q: "All" };
 function shotChart(s, g) {

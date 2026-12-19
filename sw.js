@@ -1,6 +1,6 @@
 // Keeps the app's files on the phone so it opens with no signal.
 // Firebase data syncing is handled separately by Firebase itself.
-const CACHE = "pg-stats-v15";
+const CACHE = "pg-stats-v16";
 const CORE = [
   "./", "./index.html", "./css/app.css", "./js/app.js", "./js/data.js", "./js/season.js", "./js/firebase.js",
   "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",
@@ -17,7 +17,9 @@ const LIBS = [
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then(async (c) => {
-    await c.addAll(CORE);
+    // cache: "reload" skips the browser's own short-term file cache, so a new version
+    // never saves leftover copies of the old files.
+    await c.addAll(CORE.map((u) => new Request(u, { cache: "reload" })));
     // Libraries must be saved; fonts are nice to have (system font is used offline otherwise).
     await Promise.all(LIBS.map((u) => c.add(u).catch((err) => { if (u.includes("firebasejs")) throw err; })));
   }).then(() => self.skipWaiting()));
@@ -50,7 +52,9 @@ self.addEventListener("fetch", (e) => {
   // App files: show the saved copy right away, refresh it in the background.
   e.respondWith(caches.open(CACHE).then(async (c) => {
     const hit = await c.match(req, { ignoreSearch: true });
-    const net = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => hit);
+    // "no-cache": always check GitHub for a newer file (a quick check when nothing changed).
+    const net = fetch(req.url, { cache: "no-cache", credentials: "same-origin" })
+      .then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => hit);
     return hit || net;
   }));
 });
