@@ -350,3 +350,5 @@ canvas.chart{cursor:default}
 .col-all{display:flex;justify-content:flex-end;gap:16px;margin-bottom:-6px}
 .col-all button{background:none;border:none;color:var(--def);font-weight:700;font-size:.92rem;min-height:40px;padding:0}
 .pc-linkbox{background:var(--surface);border:1.5px solid var(--line);border-radius:10px;padding:12px;font-size:.85rem;word-break:break-all;-webkit-user-select:all;user-select:all}
+.pc-advbtn{-webkit-tap-highlight-color:transparent;cursor:pointer}
+.pc-advbtn:active .pc-card{border-color:var(--def)}
