@@ -1711,7 +1711,7 @@ async function openShareCard(gid = null) {
     try {
       const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
       const file = new File([blob], `${((S.profile && S.profile.name) || "player").replace(/[^\w]+/g, "-")}-card.png`, { type: "image/png" });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: "Player card" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] }); // no title: Messages would put it in the text box
       else msg.textContent = "Press and hold the card, then choose Save or Share.";
     } catch (e) { if (e && e.name !== "AbortError") msg.textContent = "Press and hold the card, then choose Save or Share."; }
   };
