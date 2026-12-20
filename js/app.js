@@ -1637,7 +1637,7 @@ async function drawShareCard(gm = null) {
     while (x.measureText(opp).width > Wd - 128 && fo > 44) { fo -= 4; x.font = `800 ${fo}px ${D}`; }
     x.fillText(opp, 64, 112);
     x.fillStyle = "#a9bbdb"; x.font = `700 36px ${B}`; x.fillText(fmtLong(gm.date).toUpperCase(), 64, 196);
-    if (hasScore(gm)) { x.textAlign = "right"; x.fillStyle = gold; x.font = `800 64px ${D}`; x.fillText(scoreText(gm), Wd - 64, 186); }
+    if (hasScore(gm) && !gm.scoreOff) { x.textAlign = "right"; x.fillStyle = gold; x.font = `800 64px ${D}`; x.fillText(scoreText(gm), Wd - 64, 186); }
   }
   // photo area: this game's photo if it has one, else his cutout / round photo / number
   const gph = gm ? await loadImg(await getGamePhoto(gm)) : null;
@@ -1692,9 +1692,16 @@ async function openShareCard(gid = null) {
     const url = canvas.toDataURL("image/png");
     ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="season" aria-pressed="${mode === "season"}">Season</button><button type="button" data-m="game" aria-pressed="${mode === "game"}"${games.length ? "" : " disabled"}>One game</button></div>
       ${mode === "game" ? `<select class="pc-ovl-pick" aria-label="Pick a game">${games.map((g) => `<option value="${esc(g.id)}"${g.id === pick ? " selected" : ""}>${esc(fmtShort(g.date) + " · " + g.opp)}${hasScore(g) ? " · " + esc(scoreText(g)) : ""}</option>`).join("")}</select>` : ""}
+      ${gm && hasScore(gm) && !VIEW_KEY ? `<div class="pc-ovl-seg seg pc-ovl-score"><button type="button" data-sc="show" aria-pressed="${!gm.scoreOff}">Show score</button><button type="button" data-sc="hide" aria-pressed="${!!gm.scoreOff}">Hide score</button></div>` : ""}
       <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div><p class="pc-ovl-msg"></p>`;
     ov.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { if (b.disabled) return; mode = b.dataset.m; draw(); }));
     const sel = ov.querySelector(".pc-ovl-pick"); if (sel) sel.onchange = () => { pick = sel.value; draw(); };
+    // Show / Hide score: remembered on that game (the son's card follows it).
+    ov.querySelectorAll("[data-sc]").forEach((b) => (b.onclick = () => {
+      const off = b.dataset.sc === "hide"; if (!!gm.scoreOff === off) return;
+      const ng = { ...gm, scoreOff: off }; saveGame(ng); queueShare();
+      const i = games.findIndex((g) => g.id === gm.id); if (i >= 0) games[i] = ng; draw();
+    }));
     wire();
   };
   const wire = () => {
@@ -1756,7 +1763,7 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
