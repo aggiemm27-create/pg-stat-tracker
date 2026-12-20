@@ -282,6 +282,7 @@ function turnOnTest() {
 function turnOffTest() {
   const games = S.rawGames.filter((g) => g.test), ids = new Set(games.map((g) => g.id));
   removeMany("plays", S.rawPlays.filter((p) => ids.has(p.gameId)).map((p) => p.id));
+  removeMany("gamePhotos", games.flatMap(photoIds));
   removeMany("games", games.map((g) => g.id));
   S.rawGames = S.rawGames.filter((g) => !g.test); S.rawPlays = S.rawPlays.filter((p) => !ids.has(p.gameId));
   setTestFlag(false); applyFilter(); show("v-home"); render();
@@ -1079,7 +1080,7 @@ function gameForm(orig) {
       else s.append(armed(btn("ghost danger", "Cancel this game"), "Tap again to cancel the game", () => { saveGame({ ...g, cancelled: true }); openSchedule(); toast("Game cancelled", false); }));
       // Only games with no saved stats can be deleted (games with stats: delete the stats first).
       s.append(armed(btn("ghost danger", "Delete from schedule"), "Tap again: remove this game for good", () => {
-        gamePlays(g.id).forEach(delPlay);
+        gamePlays(g.id).forEach(delPlay); photoIds(g).forEach((id) => remove("gamePhotos", id));
         S.games = S.games.filter((x) => x.id !== g.id); S.rawGames = S.rawGames.filter((x) => x.id !== g.id);
         remove("games", g.id); openSchedule(); toast("Game deleted from the schedule", false);
       }));
@@ -1513,14 +1514,26 @@ function pcSplits(c) {
   wireCols(stack);
 }
 
-// ---- Game card photos: one per game, in gamePhotos/<gameId> (kept out of the game doc to stay small).
-// The game doc's photoAt (time saved) tells the rest of the app a photo exists.
-const gamePhotoCache = {};
-async function getGamePhoto(g) {
+// ---- Game photos: up to MAX_GAME_PHOTOS per game, each its own doc in gamePhotos (kept out of the game doc
+// to stay small). The game doc lists them in photos [ids] and names the card photo in cardPhoto; photoAt
+// (time the card photo last changed) tells the rest of the app a card photo exists.
+// Games saved before galleries have photoAt only, with the photo in gamePhotos/<gameId>.
+const MAX_GAME_PHOTOS = 5;
+const photoDocCache = {}, gamePhotoCache = {};
+function photoIds(g) { return g ? (g.photos || (g.photoAt ? [g.id] : [])) : []; }
+function cardPhotoId(g) { const ids = photoIds(g); return ids.includes(g && g.cardPhoto) ? g.cardPhoto : ids[0] || null; }
+async function getPhotoDoc(id) {
+  if (!id) return null;
+  if (photoDocCache[id] !== undefined) return photoDocCache[id];
+  const d = await fetchDoc("gamePhotos", id);
+  return (photoDocCache[id] = (d && d.photo) || null);
+}
+async function getGamePhoto(g) { // the card photo
   if (!g || !g.photoAt) return null;
+  if (!VIEW_KEY) return getPhotoDoc(cardPhotoId(g));
   const ck = g.id + ":" + g.photoAt;
   if (gamePhotoCache[ck] !== undefined) return gamePhotoCache[ck];
-  const d = VIEW_KEY ? await fetchDoc("share", `${VIEW_KEY}_g_${g.id}`) : await fetchDoc("gamePhotos", g.id);
+  const d = await fetchDoc("share", `${VIEW_KEY}_g_${g.id}`);
   return (gamePhotoCache[ck] = (d && d.photo) || null);
 }
 function resizeGamePhoto(file) {
@@ -1540,28 +1553,58 @@ function resizeGamePhoto(file) {
     img.src = url;
   });
 }
-// Game page section: thumbnail + Add / Change / Remove (not on the son's view-only card).
+// Game page section: photo grid (star = card photo), tap one to pick it, then Use on card / Remove.
+// Not on the son's view-only card.
+let gpSel = { gid: null, id: null };
 function gamePhotoSection(s, g, reopen) {
   if (VIEW_KEY) return;
-  s.append(el("div", "secttl", "Game card photo"));
-  const row = el("div", "photo"), prev = el("div", "pc-cutprev", g.photoAt ? "Loading…" : "No photo yet");
-  const f = inp("file", "gp-file"); f.accept = "image/*"; f.hidden = true;
-  const add = btn("ghost", g.photoAt ? "Change photo" : "Add photo", () => f.click());
-  const rm = armed(btn("ghost", "Remove"), "Tap again to remove", () => {
-    remove("gamePhotos", g.id); saveGame({ ...g, photoAt: null }); queueShare(); reopen(); toast("Photo removed", false);
-  });
-  rm.hidden = !g.photoAt;
-  if (g.photoAt) getGamePhoto(g).then((ph) => { prev.innerHTML = ph ? `<img src="${esc(ph)}" alt="">` : "No photo yet"; });
+  const ids = photoIds(g), card = cardPhotoId(g);
+  if (gpSel.gid !== g.id || !ids.includes(gpSel.id)) gpSel = { gid: g.id, id: null };
+  s.append(el("div", "secttl", `Game photos${ids.length ? ` (${ids.length} of ${MAX_GAME_PHOTOS})` : ""}`));
+  const save = (photos, cardPhoto, msg) => {
+    const changed = cardPhoto !== card;
+    saveGame({ ...g, photos, cardPhoto: cardPhoto || null, photoAt: cardPhoto ? (changed ? Date.now() : g.photoAt) : null });
+    queueShare(); reopen(); if (msg) toast(msg, false);
+  };
+  if (ids.length) {
+    const grid = el("div", "gp-grid");
+    ids.forEach((id) => {
+      const t = el("button", "gp-th" + (id === gpSel.id ? " sel" : ""));
+      t.type = "button"; t.textContent = "Loading…";
+      getPhotoDoc(id).then((ph) => {
+        t.innerHTML = ph ? `<img src="${esc(ph)}" alt="">` : "Missing";
+        if (id === card) t.append(el("span", "gp-star", "★ Card"));
+      });
+      t.onclick = () => { gpSel = { gid: g.id, id: id === gpSel.id ? null : id }; reopen(); };
+      grid.append(t);
+    });
+    s.append(grid);
+    if (gpSel.id) {
+      const sel = gpSel.id, acts = el("div", "mlist gp-acts");
+      if (sel !== card) acts.append(btn("ghost", "★ Use on card", () => { gpSel.id = null; save(ids, sel, "Card photo changed"); }));
+      acts.append(armed(btn("ghost", "Remove"), "Tap again to remove", () => {
+        const rest = ids.filter((x) => x !== sel); remove("gamePhotos", sel); delete photoDocCache[sel]; gpSel.id = null;
+        save(rest, sel === card ? rest[0] || null : card, "Photo removed");
+      }));
+      s.append(acts);
+    }
+  }
+  const f = inp("file", "gp-file"); f.accept = "image/*"; f.multiple = true; f.hidden = true;
   f.onchange = async () => {
-    const file = f.files && f.files[0]; if (!file) return;
+    const files = [...(f.files || [])].slice(0, MAX_GAME_PHOTOS - ids.length); if (!files.length) return;
     try {
-      const ph = await resizeGamePhoto(file), at = Date.now();
-      put("gamePhotos", g.id, { photo: ph }); gamePhotoCache[g.id + ":" + at] = ph;
-      saveGame({ ...g, photoAt: at }); queueShare(); reopen(); toast("Photo added to this game's card", false);
+      const added = [];
+      for (const file of files) {
+        const ph = await resizeGamePhoto(file), id = `${g.id}_${Date.now()}_${added.length}`;
+        put("gamePhotos", id, { photo: ph }); photoDocCache[id] = ph; added.push(id);
+      }
+      const all = [...ids, ...added];
+      save(all, card || all[0], added.length > 1 ? `${added.length} photos added` : "Photo added");
     } catch (e) { toast(e.message, false); }
   };
-  const btns = el("div", "mlist"); btns.append(add, rm); row.append(prev, btns, f); s.append(row);
-  s.append(el("p", "help", "Used on this game's share card. Each game can have its own photo; the season card keeps his cutout."));
+  if (ids.length < MAX_GAME_PHOTOS) { const a = btn("ghost", ids.length ? "Add more photos" : "Add photos", () => f.click()); a.classList.add("gp-add"); s.append(a); }
+  s.append(f);
+  s.append(el("p", "help", ids.length > 1 ? "Tap a photo, then ★ Use on card to put it on this game's share card." : "The starred photo goes on this game's share card. The season card keeps his cutout."));
 }
 
 // ---- Share card: a trading-card image (drawn on a canvas) sent through the phone's share sheet.
@@ -1731,8 +1774,8 @@ function publishShare(force = false) {
     const had = sharedGamePhotos[g.id];
     if (g.photoAt && (force || had !== g.photoAt)) {
       sharedGamePhotos[g.id] = g.photoAt;
-      const d = await fetchDoc("gamePhotos", g.id);
-      if (d && d.photo) put("share", `${k}_g_${g.id}`, { photo: d.photo }); else delete sharedGamePhotos[g.id];
+      const ph = await getPhotoDoc(cardPhotoId(g));
+      if (ph) put("share", `${k}_g_${g.id}`, { photo: ph }); else delete sharedGamePhotos[g.id];
     } else if (!g.photoAt && had) { delete sharedGamePhotos[g.id]; remove("share", `${k}_g_${g.id}`); }
   });
 }

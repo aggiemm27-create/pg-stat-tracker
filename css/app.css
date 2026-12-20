@@ -356,3 +356,10 @@ canvas.chart{cursor:default}
 .pc-ovl-seg button{color:#dbe4f3}
 .pc-ovl .seg{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.2)}
 .pc-ovl-pick{width:min(300px,78vw);min-height:44px;border-radius:10px;font-size:16px;padding:0 10px}
+.gp-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.gp-th{position:relative;aspect-ratio:1;border-radius:12px;background:var(--bar);color:#a9bbdb;font-size:.75rem;overflow:hidden;border:3px solid transparent;padding:0;display:grid;place-items:center}
+.gp-th img{width:100%;height:100%;object-fit:cover;display:block}
+.gp-th.sel{border-color:var(--gold)}
+.gp-star{position:absolute;left:4px;top:4px;background:var(--gold);color:#0b2a5b;font-weight:700;font-size:.7rem;padding:2px 6px;border-radius:8px}
+.gp-acts{margin-bottom:10px}
+.gp-add{width:100%}
