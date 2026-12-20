@@ -1556,8 +1556,10 @@ function resizeGamePhoto(file) {
 // Game page section: photo grid (star = card photo), tap one to pick it, then Use on card / Remove.
 // Not on the son's view-only card.
 let gpSel = { gid: null, id: null };
-function gamePhotoSection(s, g, reopen) {
+function gamePhotoSection(s, g, redraw) {
   if (VIEW_KEY) return;
+  // Redraw the game page but stay at the same spot (redrawing normally jumps to the top).
+  const reopen = () => { const y = $("sheet").scrollTop; redraw(); $("sheet").scrollTop = y; requestAnimationFrame(() => ($("sheet").scrollTop = y)); };
   const ids = photoIds(g), card = cardPhotoId(g);
   if (gpSel.gid !== g.id || !ids.includes(gpSel.id)) gpSel = { gid: g.id, id: null };
   s.append(el("div", "secttl", `Game photos${ids.length ? ` (${ids.length} of ${MAX_GAME_PHOTOS})` : ""}`));
