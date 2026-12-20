@@ -1153,6 +1153,7 @@ function openGame(gid, fromSched = false) {
         playList(s, g.id, () => openGame(gid, fromSched));
       }
     }
+    gamePhotoSection(s, g, () => openGame(gid, fromSched));
     if (!g.sb || g.sbStats) s.append(btn("ghost", "Share game card", () => openShareCard(g.id)));
     if (VIEW_KEY) return; // son's view-only card: no editing below
     s.append(btn("ghost", hasScore(g) ? "Edit final score" : "Enter final score", () => openScore(g.id, fromSched)));
@@ -1512,6 +1513,57 @@ function pcSplits(c) {
   wireCols(stack);
 }
 
+// ---- Game card photos: one per game, in gamePhotos/<gameId> (kept out of the game doc to stay small).
+// The game doc's photoAt (time saved) tells the rest of the app a photo exists.
+const gamePhotoCache = {};
+async function getGamePhoto(g) {
+  if (!g || !g.photoAt) return null;
+  const ck = g.id + ":" + g.photoAt;
+  if (gamePhotoCache[ck] !== undefined) return gamePhotoCache[ck];
+  const d = VIEW_KEY ? await fetchDoc("share", `${VIEW_KEY}_g_${g.id}`) : await fetchDoc("gamePhotos", g.id);
+  return (gamePhotoCache[ck] = (d && d.photo) || null);
+}
+function resizeGamePhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      let side = 1300, out = "";
+      for (; side >= 600; side -= 150) {
+        const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); out = c.toDataURL("image/jpeg", 0.84);
+        if (out.length < 700000) break; // stay well under the database's size limit
+      }
+      URL.revokeObjectURL(url); resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That photo couldn't be opened.")); };
+    img.src = url;
+  });
+}
+// Game page section: thumbnail + Add / Change / Remove (not on the son's view-only card).
+function gamePhotoSection(s, g, reopen) {
+  if (VIEW_KEY) return;
+  s.append(el("div", "secttl", "Game card photo"));
+  const row = el("div", "photo"), prev = el("div", "pc-cutprev", g.photoAt ? "Loading…" : "No photo yet");
+  const f = inp("file", "gp-file"); f.accept = "image/*"; f.hidden = true;
+  const add = btn("ghost", g.photoAt ? "Change photo" : "Add photo", () => f.click());
+  const rm = armed(btn("ghost", "Remove"), "Tap again to remove", () => {
+    remove("gamePhotos", g.id); saveGame({ ...g, photoAt: null }); queueShare(); reopen(); toast("Photo removed", false);
+  });
+  rm.hidden = !g.photoAt;
+  if (g.photoAt) getGamePhoto(g).then((ph) => { prev.innerHTML = ph ? `<img src="${esc(ph)}" alt="">` : "No photo yet"; });
+  f.onchange = async () => {
+    const file = f.files && f.files[0]; if (!file) return;
+    try {
+      const ph = await resizeGamePhoto(file), at = Date.now();
+      put("gamePhotos", g.id, { photo: ph }); gamePhotoCache[g.id + ":" + at] = ph;
+      saveGame({ ...g, photoAt: at }); queueShare(); reopen(); toast("Photo added to this game's card", false);
+    } catch (e) { toast(e.message, false); }
+  };
+  const btns = el("div", "mlist"); btns.append(add, rm); row.append(prev, btns, f); s.append(row);
+  s.append(el("p", "help", "Used on this game's share card. Each game can have its own photo; the season card keeps his cutout."));
+}
+
 // ---- Share card: a trading-card image (drawn on a canvas) sent through the phone's share sheet.
 function loadImg(src) { return new Promise((ok) => { if (!src) return ok(null); const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }); }
 // gm: a game for a one-game card (opponent, date, final score, his line); null = season card.
@@ -1542,9 +1594,22 @@ async function drawShareCard(gm = null) {
     x.fillStyle = "#a9bbdb"; x.font = `700 36px ${B}`; x.fillText(fmtLong(gm.date).toUpperCase(), 64, 196);
     if (hasScore(gm)) { x.textAlign = "right"; x.fillStyle = gold; x.font = `800 64px ${D}`; x.fillText(scoreText(gm), Wd - 64, 186); }
   }
-  // photo area
-  const ph = await loadImg(p.cutout || p.photo), top = 120 + sh, bottom = 1000 + sh;
-  if (ph && p.cutout) { const h = bottom - top, w = (ph.width / ph.height) * h; x.drawImage(ph, (Wd - w) / 2, bottom - h, w, h); }
+  // photo area: this game's photo if it has one, else his cutout / round photo / number
+  const gph = gm ? await loadImg(await getGamePhoto(gm)) : null;
+  const ph = gph ? null : await loadImg(p.cutout || p.photo), top = 120 + sh, bottom = 1000 + sh;
+  if (gph) {
+    // fit the whole photo in the band (between the banner and the name bar); fill the sides with a dimmed copy
+    const bx = 24, by = 250, bw = Wd - 48, bh = 1000 + sh - by;
+    const cov = Math.max(bw / gph.width, bh / gph.height), con = Math.min(bw / gph.width, bh / gph.height);
+    x.save(); x.beginPath(); x.rect(bx, by, bw, bh); x.clip();
+    x.drawImage(gph, bx + (bw - gph.width * cov) / 2, by + (bh - gph.height * cov) / 2, gph.width * cov, gph.height * cov);
+    x.fillStyle = "rgba(11,42,91,.72)"; x.fillRect(bx, by, bw, bh);
+    const w2 = gph.width * con, h2 = gph.height * con;
+    x.drawImage(gph, bx + (bw - w2) / 2, by + (bh - h2) / 2, w2, h2);
+    const fade = x.createLinearGradient(0, by + bh - 70, 0, by + bh); fade.addColorStop(0, "rgba(11,42,91,0)"); fade.addColorStop(1, "rgba(11,42,91,.55)");
+    x.fillStyle = fade; x.fillRect(bx, by + bh - 70, bw, 70);
+    x.restore();
+  } else if (ph && p.cutout) { const h = bottom - top, w = (ph.width / ph.height) * h; x.drawImage(ph, (Wd - w) / 2, bottom - h, w, h); }
   else if (ph) { const cy = 560 + sh; x.save(); x.beginPath(); x.arc(Wd / 2, cy, 300, 0, Math.PI * 2); x.clip(); x.drawImage(ph, Wd / 2 - 300, cy - 300, 600, 600); x.restore(); x.strokeStyle = gold; x.lineWidth = 14; x.beginPath(); x.arc(Wd / 2, cy, 300, 0, Math.PI * 2); x.stroke(); }
   else { x.fillStyle = gold; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `800 420px ${D}`; x.fillText(`#${p.number || "—"}`, Wd / 2, 580 + sh); }
   // name bar
@@ -1646,11 +1711,11 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
-let shareTimer = null, lastShared = "", lastPhoto = "";
+let shareTimer = null, lastShared = "", lastPhoto = "", sharedGamePhotos = {}; // gameId -> photoAt already copied
 function queueShare() {
   if (VIEW_KEY || !S.settings.shareKey || !S.loaded.profile) return;
   clearTimeout(shareTimer); shareTimer = setTimeout(publishShare, 2500);
@@ -1661,6 +1726,15 @@ function publishShare(force = false) {
   if (force || js !== lastShared) { lastShared = js; put("share", k, { ...d, updated: Date.now() }); }
   const p = S.profile || {}, ph = JSON.stringify([p.photo || "", p.cutout || ""]);
   if (force || ph !== lastPhoto) { lastPhoto = ph; put("share", k + "_p", { photo: p.photo || "", cutout: p.cutout || "" }); }
+  // Game card photos: copy new or changed ones; delete removed ones.
+  S.rawGames.filter((g) => !g.test && g.status === "done").forEach(async (g) => {
+    const had = sharedGamePhotos[g.id];
+    if (g.photoAt && (force || had !== g.photoAt)) {
+      sharedGamePhotos[g.id] = g.photoAt;
+      const d = await fetchDoc("gamePhotos", g.id);
+      if (d && d.photo) put("share", `${k}_g_${g.id}`, { photo: d.photo }); else delete sharedGamePhotos[g.id];
+    } else if (!g.photoAt && had) { delete sharedGamePhotos[g.id]; remove("share", `${k}_g_${g.id}`); }
+  });
 }
 function openSonLink() {
   const k = S.settings.shareKey;
@@ -1689,6 +1763,7 @@ function openSonLink() {
     s.append(el("p", "help", "His card updates on its own a few seconds after you save or fix a game (once your phone has a signal)."));
     const off = armed(btn("ghost danger", "Turn off this link"), "Tap again: the link stops working", () => {
       remove("share", k); remove("share", k + "_p");
+      S.rawGames.forEach((g) => { if (g.photoAt) remove("share", `${k}_g_${g.id}`); }); sharedGamePhotos = {};
       S.settings = { ...S.settings, shareKey: null }; merge("settings", "main", { shareKey: null });
       lastShared = ""; lastPhoto = ""; openSonLink(); toast("Link turned off", false);
     });
