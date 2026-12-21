@@ -132,6 +132,7 @@ function startListening() {
   S.unsubs.push(watch("plays", (rows, pend) => { S.rawPlays = rows; applyFilter(); S.pending.plays = pend; S.loaded.plays = true; afterData(); }));
   S.unsubs.push(watch("profile", (rows, pend, fromCache) => {
     S.profile = rows.find((r) => r.id === "main") || null; S.pending.profile = pend; S.loaded.profile = true;
+    S.profileAnim = rows.find((r) => r.id === "anim") || null; // ending photo for the card's opening animation
     if (!S.profile && !fromCache) {
       S.profile = { name: "Mark Ward Jr.", number: "", position: "Point Guard", photo: "" };
       merge("profile", "main", S.profile);
@@ -1116,7 +1117,7 @@ $("h-log").onclick = openGames;
 // Guarded so a page left over from an older version can't stop the rest of the app.
 if ($("h-season")) $("h-season").onclick = () => openSeasonStats();
 if ($("h-zones")) $("h-zones").onclick = () => { SZ.back = null; openShotZones(); };
-if ($("h-card")) $("h-card").onclick = () => openPlayerCard();
+if ($("h-card")) $("h-card").onclick = () => { pcAnimNext = true; openPlayerCard(); };
 if ($("h-gallery")) $("h-gallery").onclick = () => openGallery(null);
 if ($("h-breakdown")) $("h-breakdown").onclick = () => openBreakdown(null, home, "Home");
 
@@ -1400,13 +1401,19 @@ let pcTab = "ov", pcScroll = 0, ovScroll = 0; // ovScroll: where Overview was wh
 // Leaving the card for another screen: remember where it was scrolled, so Back returns to the same spot.
 const leaveCard = (go) => () => { pcScroll = $("sheet").scrollTop; go(); };
 const backToCard = () => openPlayerCard(null, true);
+// Opening animation: plays once when the card is opened from Home (or the son's link), not when coming back to
+// it. His cutout fades in, a slow gold light sweeps across him, and if an ending photo is set (Edit player),
+// he changes to it as the light passes. The ending photo is what stays on the card.
+let pcAnimNext = false;
 function openPlayerCard(tab, restore = false) {
+  const play = pcAnimNext && !restore; pcAnimNext = false;
   if (tab) pcTab = tab;
   const p = S.profile || {}, name = p.name || "Mark Ward Jr.";
   openSheet("Player Card", null, (s) => {
     s.innerHTML = ""; s.classList.add("pc");
     const meta2 = [p.height, p.weight && `${p.weight} lbs`, p.grade].filter(Boolean).join(" · ");
-    const photo = p.cutout ? `<img class="pc-cut" src="${esc(p.cutout)}" alt="">` : p.photo ? `<img class="pc-round" src="${esc(p.photo)}" alt="">` : `<div class="pc-num">#${esc(p.number || "—")}</div>`;
+    const endPh = p.cutout && S.profileAnim && S.profileAnim.cutoutEnd;
+    const photo = p.cutout ? `<img class="pc-cut pc-start" src="${esc(p.cutout)}" alt="">${endPh ? `<img class="pc-cut pc-end" src="${esc(endPh)}" alt="">` : ""}<span class="pc-sweep" style="-webkit-mask-image:url('${esc(endPh || p.cutout)}');mask-image:url('${esc(endPh || p.cutout)}')"></span>` : p.photo ? `<img class="pc-round" src="${esc(p.photo)}" alt="">` : `<div class="pc-num">#${esc(p.number || "—")}</div>`;
     const hero = el("header", "pc-hero", `
       <svg class="pc-ball" viewBox="0 0 100 100" aria-hidden="true"><g fill="none" stroke="#f2b705" stroke-width="3"><circle cx="50" cy="50" r="46"/><path d="M4 50h92M50 4v92"/><path d="M18 16c14 12 14 56 0 68M82 16c-14 12-14 56 0 68"/></g></svg>
       <div class="pc-top"><button type="button" class="pc-circ" aria-label="Back to Home">‹</button>
@@ -1414,7 +1421,7 @@ function openPlayerCard(tab, restore = false) {
       <h1>${esc(name)}</h1>
       <p class="pc-meta"><span class="pc-team">${TEAM_NAME}</span>#${esc(p.number || "—")} · ${esc(posShort(p.position))} · ${SEASON_LABEL}</p>
       <p class="pc-meta2">${meta2 ? esc(meta2) : "Add height, weight and grade in Edit player"}</p>
-      <div class="pc-photo">${photo}</div>`);
+      <div class="pc-photo${endPh ? " has-end" : ""}${play && p.cutout ? " play" : ""}">${photo}</div>`);
     hero.querySelector(".pc-circ").onclick = () => {
       if (pcTab === "ov") return home();
       pcTab = "ov"; pcScroll = ovScroll; ovScroll = 0; openPlayerCard(null, true);
@@ -1429,8 +1436,8 @@ function openPlayerCard(tab, restore = false) {
       ed.onclick = leaveCard(() => openGallery(backToCard));
     }
     // Tap his photo to see it big.
-    const hp = hero.querySelector(".pc-photo img");
-    if (hp) { hp.style.cursor = "zoom-in"; hp.onclick = () => openPhotoViewer([{ src: hp.getAttribute("src"), cap: name }]); }
+    const hp = hero.querySelector(".pc-photo .pc-end") || hero.querySelector(".pc-photo img");
+    if (hp) { hero.querySelectorAll(".pc-photo img").forEach((im) => { im.style.cursor = "zoom-in"; im.onclick = () => openPhotoViewer([{ src: hp.getAttribute("src"), cap: name }]); }); }
     const tabs = el("nav", "pc-tabs");
     [["ov", "Overview"], ["st", "Stats"], ["gl", "Game Log"], ["sp", "Splits"]].forEach(([id, l]) => {
       const b = btn("", l, () => { if (pcTab === "ov") ovScroll = $("sheet").scrollTop; pcTab = id; openPlayerCard(); }); b.setAttribute("aria-selected", id === pcTab); tabs.append(b);
@@ -1943,7 +1950,7 @@ function shareData() {
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
-let shareTimer = null, lastShared = "", lastPhoto = "";
+let shareTimer = null, lastShared = "", lastPhoto = "", lastEndPhoto = null;
 // Son's card gets a copy of every game photo at share/<key>_ph_<photoId>. share/<key>_idx lists what's
 // been copied, so each photo is uploaded once (not on every app open) and removed photos are deleted.
 let pubIdx = null, photoSyncing = false, photoSyncAgain = false;
@@ -1982,6 +1989,8 @@ function publishShare(force = false) {
   if (force || js !== lastShared) { lastShared = js; put("share", k, { ...d, updated: Date.now() }); }
   const p = S.profile || {}, ph = JSON.stringify([p.photo || "", p.cutout || ""]);
   if (force || ph !== lastPhoto) { lastPhoto = ph; put("share", k + "_p", { photo: p.photo || "", cutout: p.cutout || "" }); }
+  const endPh = (S.profileAnim && S.profileAnim.cutoutEnd) || "";
+  if (force || endPh !== lastEndPhoto) { lastEndPhoto = endPh; if (endPh) put("share", k + "_p2", { cutoutEnd: endPh }); else remove("share", k + "_p2"); }
   syncSharePhotos(k, force);
 }
 function openSonLink() {
@@ -2010,7 +2019,7 @@ function openSonLink() {
     s.append(el("ol", "help", "<li>Open the link in <b>Safari</b>.</li><li>Tap the <b>Share</b> button, then <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open his card from the new home screen icon any time.</li>"));
     s.append(el("p", "help", "His card updates on its own a few seconds after you save or fix a game (once your phone has a signal)."));
     const off = armed(btn("ghost danger", "Turn off this link"), "Tap again: the link stops working", () => {
-      remove("share", k); remove("share", k + "_p");
+      remove("share", k); remove("share", k + "_p"); remove("share", k + "_p2");
       S.rawGames.forEach((g) => { if (g.photoAt) remove("share", `${k}_g_${g.id}`); });
       (pubIdx ? [...pubIdx] : S.rawGames.flatMap(photoIds)).forEach((id) => remove("share", `${k}_ph_${id}`)); remove("share", k + "_idx"); pubIdx = null;
       S.settings = { ...S.settings, shareKey: null }; merge("settings", "main", { shareKey: null });
@@ -2026,7 +2035,8 @@ async function startViewer() {
   show("v-loading");
   const msg = (t) => { const v = $("v-loading"); if (v) v.innerHTML = `<p>${esc(t)}</p>`; };
   const load = async () => {
-    const [d, ph] = await Promise.all([fetchDoc("share", VIEW_KEY), fetchDoc("share", VIEW_KEY + "_p")]);
+    const [d, ph, ph2] = await Promise.all([fetchDoc("share", VIEW_KEY), fetchDoc("share", VIEW_KEY + "_p"), fetchDoc("share", VIEW_KEY + "_p2")]);
+    S.profileAnim = ph2 && ph2.cutoutEnd ? ph2 : null;
     if (d === undefined) return "offline";
     if (!d) return "gone";
     S.profile = { ...(d.profile || {}), ...(ph || {}) };
@@ -2039,7 +2049,7 @@ async function startViewer() {
   const r = await load();
   if (r === "gone") return msg("This card link isn't active anymore. Ask your dad for a new one.");
   if (r === "offline") return msg("Can't load the card. Connect to WiFi or data and open it again.");
-  show("v-home"); openPlayerCard("ov");
+  show("v-home"); pcAnimNext = true; openPlayerCard("ov");
   // Refresh when he comes back to the app.
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState !== "visible") return;
@@ -2385,10 +2395,28 @@ function openPlayer(after) {
     };
     const cb2 = el("div", "mlist"); cb2.append(cutB, cutRm); cutRow.append(cutPrev, cb2, cf); s.append(cutRow);
     s.append(el("p", "help", "To make one on iPhone: open a photo of him in Photos, press and hold on him until he lifts off the background, tap Share, then Save Image. Add that image here. Without a cutout, the card uses his round photo or jersey number."));
+    // Ending photo for the opening animation (stored separately to keep the profile under the size limit).
+    let endPh = (S.profileAnim && S.profileAnim.cutoutEnd) || "", endChanged = false;
+    s.append(el("div", "secttl", "Opening animation · ending photo"));
+    const endRow = el("div", "photo"), endPrev = el("div", "pc-cutprev", endPh ? `<img src="${esc(endPh)}" alt="">` : "None");
+    endPrev.onclick = () => { if (endPh) openPhotoViewer([{ src: endPh, cap: "Ending photo" }]); };
+    const ef = inp("file", "pl-end"); ef.accept = "image/png,image/*"; ef.hidden = true;
+    const endB = btn("ghost", endPh ? "Change ending photo" : "Add ending photo", () => ef.click());
+    const endRm = btn("ghost", "Remove", () => { endPh = ""; endChanged = true; endPrev.innerHTML = "None"; endRm.hidden = true; endB.textContent = "Add ending photo"; });
+    endRm.hidden = !endPh;
+    ef.onchange = async () => {
+      const f = ef.files && ef.files[0]; if (!f) return;
+      try { endPh = await resizeCutout(f); endChanged = true; endPrev.innerHTML = `<img src="${esc(endPh)}" alt="">`; endRm.hidden = false; endB.textContent = "Change ending photo"; }
+      catch (e) { toast(e.message, false); }
+    };
+    const eb2 = el("div", "mlist"); eb2.append(endB, endRm); endRow.append(endPrev, eb2, ef); s.append(endRow);
+    s.append(el("p", "help", "When the Player Card opens, a gold light sweeps across his cutout. With an ending photo, he changes to it as the light passes (for example, smiling to serious), and the ending photo stays on the card. Use a cutout made from the same photo so they line up."));
     const sv = btn("save", "Save", () => {
       const out = { name: nm.value.trim() || "Player", number: no.value.trim(), position: po.value.trim(), photo: p.photo || "",
         cutout: p.cutout || "", height: ht.value.trim(), weight: wt.value.trim().replace(/\s*lbs?$/i, ""), grade: gr.value };
-      S.profile = out; merge("profile", "main", out); done(); toast("Player saved", false);
+      S.profile = out; merge("profile", "main", out);
+      if (endChanged) { if (endPh) { S.profileAnim = { cutoutEnd: endPh }; put("profile", "anim", S.profileAnim); } else { S.profileAnim = null; remove("profile", "anim"); } queueShare(); }
+      done(); toast("Player saved", false);
     });
     sv.style.marginTop = "auto"; s.append(sv);
   }, { back: done, backLabel: done === home ? "Home" : "Player Card" });
@@ -2433,7 +2461,7 @@ function spaceUse() {
     if (n) photos += n; else { photos += PHOTO_GUESS; unknown++; }
   }));
   const docs = realGames().length + S.rawPlays.length + 3;
-  const stats = JSON.stringify(realGames()).length + JSON.stringify(S.rawPlays).length + JSON.stringify(S.profile || {}).length + docs * 300;
+  const stats = JSON.stringify(realGames()).length + JSON.stringify(S.rawPlays).length + JSON.stringify(S.profile || {}).length + JSON.stringify(S.profileAnim || {}).length + docs * 300;
   const son = S.settings.shareKey ? photos + stats : 0; // his card keeps its own copy
   const total = photos + stats + son;
   return { photos, stats, son, total, count, unknown, pct: Math.max(0, Math.round((total / SPACE_LIMIT) * 100)) };
