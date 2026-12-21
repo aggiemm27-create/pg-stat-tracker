@@ -2437,4 +2437,21 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // ---------------------------------------------------------------------------
 // Offline app files
 // ---------------------------------------------------------------------------
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  // Updates: check for a new version whenever the app comes back to the screen (switching away
+  // and back doesn't reload it), and reload into the new version as soon as it's safe:
+  // not during a live game and not while a screen or form is open.
+  const reg = navigator.serviceWorker.register("./sw.js").catch(() => null);
+  const hadSW = !!navigator.serviceWorker.controller;
+  let updateReady = false;
+  const safeToReload = () => document.visibilityState === "visible" && $("v-live").hidden && $("sheet").hidden;
+  const reloadIfReady = () => { if (updateReady && safeToReload()) location.reload(); };
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadSW) { updateReady = true; reloadIfReady(); } });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    reg.then((r) => r && r.update()).catch(() => {});
+    reloadIfReady();
+  });
+  // A finished update also applies the next time Home shows.
+  setInterval(reloadIfReady, 5000);
+}

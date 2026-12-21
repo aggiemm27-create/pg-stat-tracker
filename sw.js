@@ -1,6 +1,6 @@
 // Keeps the app's files on the phone so it opens with no signal.
 // Firebase data syncing is handled separately by Firebase itself.
-const CACHE = "pg-stats-v36";
+const CACHE = "pg-stats-v37";
 const CORE = [
   "./", "./index.html", "./card.html", "./css/app.css", "./js/app.js", "./js/data.js", "./js/season.js", "./js/firebase.js",
   "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",
@@ -49,12 +49,14 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // App files: show the saved copy right away, refresh it in the background.
+  // App files: get the newest copy from GitHub when there's a signal (so updates show right away),
+  // but never wait more than 2 seconds; with no or weak signal, use the saved copy.
   e.respondWith(caches.open(CACHE).then(async (c) => {
     const hit = await c.match(req, { ignoreSearch: true });
     // "no-cache": always check GitHub for a newer file (a quick check when nothing changed).
     const net = fetch(req.url, { cache: "no-cache", credentials: "same-origin" })
-      .then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => hit);
-    return hit || net;
+      .then((res) => { if (res.ok) c.put(req, res.clone()); return res; });
+    if (!hit) return net;
+    return Promise.race([net.catch(() => hit), new Promise((r) => setTimeout(() => r(hit), 2000))]);
   }));
 });
