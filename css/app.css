@@ -433,3 +433,5 @@ canvas.chart{cursor:default}
 @keyframes pcEnd{0%,52%{opacity:0}80%,100%{opacity:1}}
 @keyframes pcSweep{0%{opacity:1;background-position:120% 0}85%{opacity:1}100%{opacity:0;background-position:-30% 0}}
 @media (prefers-reduced-motion:reduce){.pc-photo.play .pc-start,.pc-photo.play .pc-end,.pc-photo.play .pc-sweep{animation:none}}
+.pc-vidbtn{display:block;margin:10px auto 0;border:2px solid var(--gold);background:transparent;color:var(--gold);font-weight:800;border-radius:999px;padding:12px 22px;font-size:1rem}
+.pc-vidrec{max-height:70vh}

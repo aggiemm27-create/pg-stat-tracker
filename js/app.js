@@ -1791,7 +1791,7 @@ function openGallery(back) {
 // ---- Share card: a trading-card image (drawn on a canvas) sent through the phone's share sheet.
 function loadImg(src) { return new Promise((ok) => { if (!src) return ok(null); const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }); }
 // gm: a game for a one-game card (opponent, date, final score, his line); null = season card.
-async function drawShareCard(gm = null) {
+async function drawShareCard(gm = null, opts = {}) {
   const p = S.profile || {}, games = countedGames(), box = games.map((g) => gameStats(g));
   const avgK = (k) => { const h = box.filter((b) => b[k] != null); return h.length ? (h.reduce((n, b) => n + b[k], 0) / h.length).toFixed(1) : "—"; };
   const pr = games.filter(prfOK), prf = pr.length ? (pr.reduce((n, g) => n + gameStats(g).pts + assistPts(g.id), 0) / pr.length).toFixed(1) : "—";
@@ -1833,7 +1833,7 @@ async function drawShareCard(gm = null) {
     const fade = x.createLinearGradient(0, by + bh - 70, 0, by + bh); fade.addColorStop(0, "rgba(11,42,91,0)"); fade.addColorStop(1, "rgba(11,42,91,.55)");
     x.fillStyle = fade; x.fillRect(bx, by + bh - 70, bw, 70);
     x.restore();
-  } else if (ph && p.cutout) { const h = bottom - top, w = (ph.width / ph.height) * h; x.drawImage(ph, (Wd - w) / 2, bottom - h, w, h); }
+  } else if (ph && p.cutout) { const h = bottom - top, w = (ph.width / ph.height) * h; if (opts.photoBox) opts.photoBox.r = { x: (Wd - w) / 2, y: bottom - h, w, h }; else x.drawImage(ph, (Wd - w) / 2, bottom - h, w, h); }
   else if (ph) { const cy = 560 + sh; x.save(); x.beginPath(); x.arc(Wd / 2, cy, 300, 0, Math.PI * 2); x.clip(); x.drawImage(ph, Wd / 2 - 300, cy - 300, 600, 600); x.restore(); x.strokeStyle = gold; x.lineWidth = 14; x.beginPath(); x.arc(Wd / 2, cy, 300, 0, Math.PI * 2); x.stroke(); }
   else { x.fillStyle = gold; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `800 420px ${D}`; x.fillText(`#${p.number || "—"}`, Wd / 2, 580 + sh); }
   // name bar
@@ -1876,7 +1876,7 @@ async function openShareCard(gid = null) {
     ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="season" aria-pressed="${mode === "season"}">Season</button><button type="button" data-m="game" aria-pressed="${mode === "game"}"${games.length ? "" : " disabled"}>One game</button></div>
       ${mode === "game" ? `<select class="pc-ovl-pick" aria-label="Pick a game">${games.map((g) => `<option value="${esc(g.id)}"${g.id === pick ? " selected" : ""}>${esc(fmtShort(g.date) + " · " + g.opp)}${hasScore(g) ? " · " + esc(scoreText(g)) : ""}</option>`).join("")}</select>` : ""}
       ${gm && hasScore(gm) && !VIEW_KEY ? `<div class="pc-ovl-seg seg pc-ovl-score"><button type="button" data-sc="show" aria-pressed="${!gm.scoreOff}">Show score</button><button type="button" data-sc="hide" aria-pressed="${!!gm.scoreOff}">Hide score</button></div>` : ""}
-      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div><p class="pc-ovl-msg"></p>`;
+      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>${!gm && (S.profile || {}).cutout && window.MediaRecorder ? `<button type="button" class="pc-vidbtn">▶ Make video (animated)</button>` : ""}<p class="pc-ovl-msg"></p>`;
     ov.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { if (b.disabled) return; mode = b.dataset.m; draw(); }));
     const sel = ov.querySelector(".pc-ovl-pick"); if (sel) sel.onchange = () => { pick = sel.value; draw(); };
     // Show / Hide score: remembered on that game (the son's card follows it).
@@ -1886,6 +1886,7 @@ async function openShareCard(gid = null) {
       const i = games.findIndex((g) => g.id === gm.id); if (i >= 0) games[i] = ng; draw();
     }));
     wire();
+    const vb = ov.querySelector(".pc-vidbtn"); if (vb) vb.onclick = () => makeCardVideo(ov, () => draw());
   };
   const wire = () => {
   ov.querySelector(".cl").onclick = close;
@@ -1900,6 +1901,61 @@ async function openShareCard(gid = null) {
   };
   };
   draw();
+}
+
+// Animated season card: the same opening animation as the Player Card (fade in, slow gold sweep, change to the
+// ending photo), recorded on the phone as a ~4.5 s video (MP4 on iPhone). Nothing is saved to the database.
+async function makeCardVideo(ov, back) {
+  const p = S.profile || {}, msg = (t) => { const m = ov.querySelector(".pc-ovl-msg"); if (m) m.textContent = t; };
+  const box = {}, base = await drawShareCard(null, { photoBox: box });
+  const [st, en] = await Promise.all([loadImg(p.cutout), loadImg(S.profileAnim && S.profileAnim.cutoutEnd)]);
+  if (!st || !box.r) { msg("Add his cutout in Edit player first."); return; }
+  const SC = 0.72, W = Math.round(base.width * SC), H = Math.round(base.height * SC), r = box.r;
+  const out = document.createElement("canvas"); out.width = W; out.height = H; const x = out.getContext("2d");
+  const glow = document.createElement("canvas"); glow.width = Math.round(r.w); glow.height = Math.round(r.h); const gx = glow.getContext("2d");
+  const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2), clamp = (v) => Math.max(0, Math.min(1, v));
+  const FADE = 800, SW0 = 800, SW = 2800, END = 3600, TOTAL = 4600;
+  const frame = (t) => {
+    x.drawImage(base, 0, 0, W, H);
+    x.save(); x.scale(SC, SC);
+    x.globalAlpha = clamp(t / FADE); x.drawImage(st, r.x, r.y, r.w, r.h);
+    if (en) { x.globalAlpha = ease(clamp((t / END - 0.52) / 0.28)); x.drawImage(en, r.x, r.y, r.w, r.h); }
+    const k = (t - SW0) / SW;
+    if (k > 0 && k < 1) { // gold light on him only
+      const cx = (-0.55 + 2.25 * ease(k)) * r.w, d = [0.966, 0.259], half = 0.2 * r.w, cy = r.h / 2;
+      gx.globalCompositeOperation = "source-over"; gx.clearRect(0, 0, glow.width, glow.height); gx.drawImage(en || st, 0, 0, r.w, r.h);
+      gx.globalCompositeOperation = "source-in";
+      const g = gx.createLinearGradient(cx - d[0] * half, cy - d[1] * half, cx + d[0] * half, cy + d[1] * half);
+      g.addColorStop(0, "rgba(255,225,130,0)"); g.addColorStop(0.5, "rgba(255,225,130,.6)"); g.addColorStop(1, "rgba(255,225,130,0)");
+      gx.fillStyle = g; gx.fillRect(0, 0, glow.width, glow.height);
+      x.globalAlpha = k > 0.85 ? 1 - (k - 0.85) / 0.15 : 1; x.drawImage(glow, r.x, r.y, r.w, r.h);
+    }
+    x.restore(); x.globalAlpha = 1;
+  };
+  const type = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
+  if (!type || !out.captureStream) { msg("This phone can't make videos here. Share image still works."); return; }
+  ov.innerHTML = `<p class="pc-ovl-msg">Making the video… (about 5 seconds)</p>`; ov.append(out); out.className = "pc-tc pc-vidrec";
+  frame(0);
+  const rec = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 2500000 }), parts = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+  const done = new Promise((ok) => (rec.onstop = ok));
+  rec.start(250);
+  const t0 = performance.now();
+  await new Promise((ok) => { const step = () => { const t = performance.now() - t0; frame(Math.min(t, TOTAL)); if (t < TOTAL) requestAnimationFrame(step); else ok(); }; requestAnimationFrame(step); });
+  rec.stop(); await done;
+  const ext = type.includes("mp4") ? "mp4" : "webm", blob = new Blob(parts, { type: type.split(";")[0] });
+  const file = new File([blob], `${(p.name || "player").replace(/[^\w]+/g, "-")}-card.${ext}`, { type: blob.type });
+  const url = URL.createObjectURL(blob);
+  ov.innerHTML = `<video class="pc-tc" src="${url}" autoplay muted loop playsinline></video>
+    <div class="pc-ovl-acts"><button type="button" class="cl">Back</button><button type="button" class="sh">Share video</button></div>
+    <p class="pc-ovl-msg">${(blob.size / 1048576).toFixed(1)} MB video</p>`;
+  ov.querySelector(".cl").onclick = () => { URL.revokeObjectURL(url); back(); };
+  ov.querySelector(".sh").onclick = async () => {
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+      else { const a = document.createElement("a"); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove(); }
+    } catch (e) { if (e && e.name !== "AbortError") msg("Couldn't open the share sheet. Try again."); }
+  };
 }
 
 // ---------------------------------------------------------------------------
