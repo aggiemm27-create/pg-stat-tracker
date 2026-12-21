@@ -1,8 +1,8 @@
 // Keeps the app's files on the phone so it opens with no signal.
 // Firebase data syncing is handled separately by Firebase itself.
-const CACHE = "pg-stats-v46";
+const CACHE = "pg-stats-v47";
 const CORE = [
-  "./", "./index.html", "./card.html", "./css/app.css", "./js/app.js", "./js/data.js", "./js/season.js", "./js/firebase.js",
+  "./", "./index.html", "./card.html", "./css/app.css", "./js/app.js", "./js/data.js", "./js/season.js", "./js/breakdown.js", "./js/firebase.js",
   "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",
 ];
 const CDN = ["www.gstatic.com", "fonts.googleapis.com", "fonts.gstatic.com"];
