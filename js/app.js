@@ -1797,7 +1797,7 @@ async function drawShareCard(gm = null, opts = {}) {
   const pr = games.filter(prfOK), prf = pr.length ? (pr.reduce((n, g) => n + gameStats(g).pts + assistPts(g.id), 0) / pr.length).toFixed(1) : "—";
   const gb = gm ? gameStats(gm) : null, dv = (v) => (v == null ? "—" : String(v));
   try { await document.fonts.ready; } catch {}
-  const Wd = 1000, Ht = gm ? 1600 : 1400, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
+  const Wd = 1000, Ht = gm ? 1600 : 1440, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
   const x = c.getContext("2d"), gold = "#f2b705", navy = "#0b2a5b", D = '"Barlow Condensed","Arial Narrow",Arial,sans-serif', B = '"Source Sans 3",Arial,sans-serif';
   const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
   x.fillStyle = gold; rr(0, 0, Wd, Ht, 56); x.fill();
@@ -1850,6 +1850,11 @@ async function drawShareCard(gm = null, opts = {}) {
     const cx = 64 + ((Wd - 128) / 4) * (i + 0.5);
     x.fillStyle = "#ffffff"; x.font = `800 88px ${D}`; x.fillText(v, cx, 1290 + sh);
     x.fillStyle = "#a9bbdb"; x.font = `700 30px ${B}`; x.fillText(l, cx, 1336 + sh);
+    if (l === "PRF") { // spell it out under the label, sized to fit the column
+      let f = 24; x.font = `600 ${f}px ${B}`; const t = "(Points Responsible For)", colW = (Wd - 128) / 4 - 8;
+      while (x.measureText(t).width > colW && f > 15) { f -= 1; x.font = `600 ${f}px ${B}`; }
+      x.fillText(t, cx, 1372 + sh);
+    }
   });
   if (gm) { // shooting line
     const pr2 = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`);
