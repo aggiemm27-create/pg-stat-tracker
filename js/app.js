@@ -21,7 +21,7 @@ const VIEW_KEY = new URLSearchParams(location.search).get("k") || null;
 // State
 // ---------------------------------------------------------------------------
 const S = {
-  user: null, profile: null, settings: {}, games: [], plays: [], rawGames: [], rawPlays: [],
+  user: null, profile: null, settings: {}, games: [], plays: [], rawGames: [], rawPlays: [], breakdowns: [],
   loaded: { games: false, plays: false, profile: false, settings: false },
   pending: {}, seeded: false, routed: false, unsubs: [],
 };
@@ -138,6 +138,7 @@ function startListening() {
     }
     afterData();
   }));
+  S.unsubs.push(watch("breakdowns", (rows) => { S.breakdowns = rows; if ($("v-home") && !$("v-home").hidden && $("sheet").hidden) renderHome(); }));
   S.unsubs.push(watch("settings", (rows, pend, fromCache) => {
     S.settings = rows.find((r) => r.id === "main") || {}; S.pending.settings = pend; S.loaded.settings = true;
     S.settingsFromServer = S.settingsFromServer || !fromCache; afterData();
@@ -1117,6 +1118,7 @@ if ($("h-season")) $("h-season").onclick = () => openSeasonStats();
 if ($("h-zones")) $("h-zones").onclick = () => { SZ.back = null; openShotZones(); };
 if ($("h-card")) $("h-card").onclick = () => openPlayerCard();
 if ($("h-gallery")) $("h-gallery").onclick = () => openGallery(null);
+if ($("h-breakdown")) $("h-breakdown").onclick = () => openBreakdown(null, home, "Home");
 
 let chartQ = { gid: null, q: "All" };
 function shotChart(s, g) {
@@ -1139,9 +1141,16 @@ function shotChart(s, g) {
   paint();
 }
 
+const gpTab = {}; // gameId -> "stats" | "recap"
 function openGame(gid, fromSched = false) {
   const g = S.games.find((x) => x.id === gid); if (!g) { openGames(); return; }
   openSheet(g.opp, fmtLong(g.date) + (hasScore(g) ? " · " + scoreText(g) : ""), (s) => {
+    const tab = gpTab[gid] || "stats", sw = el("div", "seg rc-seg");
+    [["stats", "Stats"], ["recap", "Recap"]].forEach(([k, l]) => {
+      const b = btn("", l, () => { gpTab[gid] = k; openGame(gid, fromSched); }); b.setAttribute("aria-pressed", tab === k); sw.append(b);
+    });
+    s.append(sw);
+    if (tab === "recap") { recapView(s, g, () => openGame(gid, fromSched)); return; }
     s.append(el("div", "statusline", `<span class="pill ${g.partial ? "part" : "ok"}">${g.partial ? "⚠ Partial Stats" : "Complete"}</span>${g.sb ? " Entered from a scorebook" : ""}`));
     s.append(boxEl(gameStats(g)));
     if (g.trk) {
@@ -1449,6 +1458,11 @@ function pcOverview(c) {
     <div><span>REB</span><b>${f1(avgK("reb"))}</b><small>High: ${hiK("reb") ?? "—"}</small></div>
     <div><span>AST</span><b>${f1(avgK("ast"))}</b><small>High: ${hiK("ast") ?? "—"}</small></div>
     <div><span>FG%</span><b>${fga ? ((100 * fgm) / fga).toFixed(1) : "—"}</b><small>High: ${fgHi != null ? Math.round(100 * fgHi) + "%" : "—"}</small></div></div>`, "");
+  // Player Breakdown card (not on the son's card).
+  if (!VIEW_KEY) {
+    const bd = latestBreakdown();
+    H += `<button type="button" class="pc-bdbtn"><b>Player Breakdown</b><span>${bd ? `Based on ${bd.gamesCovered || "?"} game${bd.gamesCovered === 1 ? "" : "s"} · updated ${esc(fmtShort(bd.written || todayStr()))}` : "No breakdown yet"}</span><em>${bd ? "Read →" : "How it works →"}</em></button>`;
+  }
   // Advanced strip (tap -> Stats tab).
   const X = games.length ? computeSeason(games, statPlays, gameStats) : null, E = X && X.eff;
   if (E) H += `<button type="button" class="pc-advbtn" aria-label="Advanced stats, open the Stats tab">` + pcCard("Advanced", "tap for all stats", `<div class="pc-strip">
@@ -1512,6 +1526,7 @@ function pcOverview(c) {
   w.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = leaveCard(() => openGame(r.dataset.g, "card"))));
   const lk = w.querySelector(".pc-link"); if (lk) lk.onclick = () => { ovScroll = $("sheet").scrollTop; openPlayerCard("gl"); };
   const adv = w.querySelector(".pc-advbtn"); if (adv) adv.onclick = () => { ovScroll = $("sheet").scrollTop; openPlayerCard("st"); };
+  const bdb = w.querySelector(".pc-bdbtn"); if (bdb) bdb.onclick = leaveCard(() => openBreakdown(null, backToCard, "Player Card"));
 }
 
 function pcGameLog(c) {
@@ -1924,7 +1939,7 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
@@ -2031,6 +2046,118 @@ async function startViewer() {
     const before = JSON.stringify([S.rawGames, S.rawPlays, S.profile]);
     if ((await load()) === "ok" && JSON.stringify([S.rawGames, S.rawPlays, S.profile]) !== before && !$("sheet").hidden) openPlayerCard(null, true);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Recaps and Player Breakdown (written by Claude, imported into the app).
+// Plan: claude/recaps-and-player-breakdown.md. Import format version 3:
+// { app: "pg-stat-tracker", version: 3, recaps: [...], breakdown: {...} }. Recaps are saved on
+// the game (game.recap, also on the son's card); breakdowns in the "breakdowns" collection (his
+// dad's only), newest first, earlier ones kept as History.
+// ---------------------------------------------------------------------------
+const latestBreakdown = () => S.breakdowns.slice().sort((a, b) => (b.added || 0) - (a.added || 0))[0] || null;
+const IMPORT_STEPS = `<ol class="rc-steps"><li>In the app: Game Log → <b>Export stats for Claude</b>.</li><li>Attach that file in a Claude chat in your basketball project and ask for recaps or a Player Breakdown.</li><li>Claude sends a small file and a text block.</li><li>Tap <b>Import from Claude</b> and pick the file, or paste the text block.</li></ol>`;
+
+function recapView(s, g, reopen) {
+  const r = g.recap;
+  if (!r) {
+    s.append(el("p", "help rc-none", "No recap yet for this game."));
+    if (VIEW_KEY) return;
+    s.append(el("div", "rc-how", IMPORT_STEPS));
+    s.append(btn("save", "Import from Claude", () => openImport(reopen, "Game")));
+    return;
+  }
+  const art = el("article", "rc-art", `<h2>${esc(r.headline || "")}</h2>${r.subhead ? `<p class="rc-sub">${esc(r.subhead)}</p>` : ""}${(r.paragraphs || []).map((p) => `<p>${esc(p)}</p>`).join("")}<p class="rc-date">Added ${esc(fmtLong(r.added || r.written || todayStr()))}</p>`);
+  s.append(art);
+  if (VIEW_KEY) return;
+  const acts = el("div", "mlist");
+  acts.append(btn("ghost", "Replace (import a new recap)", () => openImport(reopen, "Game")));
+  acts.append(armed(btn("ghost danger", "Delete this recap"), "Tap again to delete the recap", () => { saveGame({ ...g, recap: null }); queueShare(); reopen(); toast("Recap deleted", false); }));
+  s.append(acts);
+}
+
+// Import screen: from a file, or pasted text.
+let importBack = null, importBackLabel = "Home";
+function openImport(back, label) {
+  if (back) { importBack = back; importBackLabel = label || "Back"; }
+  openSheet("Import from Claude", "Recaps and Player Breakdowns", (s) => {
+    s.append(el("div", "rc-how", IMPORT_STEPS));
+    const f = document.createElement("input"); f.type = "file"; f.accept = ".json,application/json,text/plain"; f.hidden = true; f.id = "imp-file";
+    f.onchange = async () => { const file = f.files && f.files[0]; if (!file) return; runImport(await file.text(), out); f.value = ""; };
+    s.append(f, btn("save", "Import from file", () => f.click()));
+    s.append(el("div", "secttl", "Or paste the text block"));
+    const ta = document.createElement("textarea"); ta.className = "rc-paste"; ta.placeholder = "Paste the text block from Claude here"; ta.rows = 6;
+    s.append(ta, btn("ghost", "Import pasted text", () => { if (ta.value.trim()) runImport(ta.value, out); else toast("Paste the text block first.", false); }));
+    const out = el("div", "rc-out"); s.append(out);
+  }, { back: () => importBack(), backLabel: importBackLabel });
+}
+
+const normOpp = (o) => String(o || "").toLowerCase().replace(/^(vs\.?|@|at)\s+/, "").replace(/\s+(hs|high school)$/, "").replace(/[^a-z0-9]+/g, " ").trim();
+function runImport(text, out) {
+  let d;
+  try {
+    const t = String(text).replace(/```[a-z]*/gi, ""), a = t.indexOf("{"), b = t.lastIndexOf("}");
+    d = JSON.parse(t.slice(a, b + 1));
+  } catch (e) { out.innerHTML = `<p class="rc-err">That doesn't look like an import from Claude. Make sure you copied the whole text block, from the first { to the last }.</p>`; return; }
+  if (!d || d.app !== "pg-stat-tracker") { out.innerHTML = `<p class="rc-err">This file isn't for PG Stats. Ask Claude for a PG Stats import (version 3).</p>`; return; }
+  const placed = [], missed = [];
+  (Array.isArray(d.recaps) ? d.recaps : []).forEach((r) => {
+    if (!r || !r.gameDate || !r.headline) { missed.push("a recap with no date or headline"); return; }
+    let cands = S.games.filter((g) => g.date === r.gameDate && !g.test);
+    if (cands.length > 1 && r.opponent) cands = cands.filter((g) => normOpp(g.opp) === normOpp(r.opponent));
+    const g = cands.length === 1 ? cands[0] : null;
+    if (!g) { missed.push(`${r.gameDate}${r.opponent ? " " + r.opponent : ""} (${cands.length ? "more than one game that day" : "no game on that date"})`); return; }
+    if (r.opponent && normOpp(g.opp) !== normOpp(r.opponent)) { missed.push(`${r.gameDate} ${r.opponent} (that day's game is ${g.opp})`); return; }
+    const recap = { headline: String(r.headline), subhead: String(r.subhead || ""), paragraphs: (r.paragraphs || []).map(String), written: r.written || todayStr(), added: todayStr() };
+    saveGame({ ...g, recap }); placed.push(g);
+  });
+  let bdOK = false;
+  const bd = d.breakdown;
+  if (bd && Array.isArray(bd.sections) && bd.sections.length) {
+    const bid = `b${Date.now()}`, rec = { gamesCovered: bd.gamesCovered || null, throughDate: bd.throughDate || null, sections: bd.sections.map((x) => [String(x[0]), String(x[1])]), note: String(bd.note || ""), written: bd.written || todayStr(), added: Date.now() };
+    put("breakdowns", bid, rec); S.breakdowns = [...S.breakdowns.filter((x) => x.id !== bid), { id: bid, ...rec }];
+    bdOK = true;
+  }
+  if (placed.length) queueShare();
+  const parts = [];
+  if (placed.length) parts.push(`${placed.length} recap${placed.length === 1 ? "" : "s"}`);
+  if (bdOK) parts.push("1 Player Breakdown");
+  out.innerHTML = (parts.length ? `<p class="rc-ok">Imported ${parts.join(" and ")}.</p>` : `<p class="rc-err">Nothing was imported.</p>`) +
+    (placed.length ? `<div class="mlist">${placed.map((g) => `<button type="button" class="ghost" data-g="${esc(g.id)}">Read: ${esc(g.opp)} · ${esc(fmtShort(g.date))}</button>`).join("")}</div>` : "") +
+    (bdOK ? `<button type="button" class="ghost rc-readbd">Read the Player Breakdown</button>` : "") +
+    (missed.length ? `<p class="rc-err">Couldn't place: ${missed.map(esc).join("; ")}. Nothing was changed for ${missed.length === 1 ? "it" : "those"}.</p>` : "");
+  out.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => { gpTab[b.dataset.g] = "recap"; openGame(b.dataset.g, false); }));
+  const rb = out.querySelector(".rc-readbd"); if (rb) rb.onclick = () => openBreakdown(null, home, "Home");
+  if (parts.length) toast(`Imported ${parts.join(" and ")}`, false);
+}
+
+// Player Breakdown page: the newest one, or an earlier one from History.
+let bdBack = null, bdBackLabel = "Home";
+function openBreakdown(id = null, back, label) {
+  if (back) { bdBack = back; bdBackLabel = label || "Back"; }
+  const list = S.breakdowns.slice().sort((a, b) => (b.added || 0) - (a.added || 0));
+  const cur = id ? list.find((x) => x.id === id) : list[0], p = S.profile || {};
+  openSheet("Player Breakdown", cur ? (cur === list[0] ? "Strengths and what to work on" : `Earlier breakdown · ${fmtLong(cur.written || todayStr())}`) : "Strengths and what to work on", (s) => {
+    if (!cur) {
+      s.append(el("p", "help", "No breakdown yet. Claude writes it from his stats: profile, strengths, tendencies, areas to develop, how defenses will play him, and practice focus. It gets more useful after 4 or 5 games."));
+      s.append(el("div", "rc-how", IMPORT_STEPS));
+      s.append(btn("save", "Import from Claude", () => openImport(() => openBreakdown(), "Player Breakdown")));
+      return;
+    }
+    const head = [p.position || "Point Guard", TEAM_NAME, p.grade, cur.gamesCovered ? `Based on ${cur.gamesCovered} game${cur.gamesCovered === 1 ? "" : "s"}` : "", `Updated ${fmtLong(cur.written || todayStr())}`].filter(Boolean).join(" · ");
+    s.append(el("article", "rc-art bd-art", `<p class="bd-headline">${esc(head)}</p>` +
+      (cur.sections || []).map(([h, t]) => `<h3>${esc(h)}</h3><p>${esc(t)}</p>`).join("") + (cur.note ? `<p class="bd-note">${esc(cur.note)}</p>` : "")));
+    if (cur !== list[0]) s.append(btn("ghost", "Back to the newest breakdown", () => openBreakdown()));
+    s.append(btn("save", "Import new breakdown", () => openImport(() => openBreakdown(), "Player Breakdown")));
+    const older = list.filter((x) => x !== cur);
+    if (older.length) {
+      s.append(el("div", "secttl", `History (${list.length - 1})`));
+      const h = el("div", "mlist");
+      list.slice(1).forEach((x) => { if (x === cur) return; h.append(btn("ghost", `${esc(fmtLong(x.written || todayStr()))}${x.gamesCovered ? ` · ${x.gamesCovered} games` : ""}`, () => openBreakdown(x.id))); });
+      s.append(h);
+    }
+    s.append(armed(btn("ghost danger", "Delete this breakdown"), "Tap again to delete it", () => { remove("breakdowns", cur.id); S.breakdowns = S.breakdowns.filter((x) => x.id !== cur.id); openBreakdown(); toast("Breakdown deleted", false); }));
+  }, { back: () => bdBack(), backLabel: bdBackLabel });
 }
 
 // ---------------------------------------------------------------------------
@@ -2275,7 +2402,8 @@ function openMenu() {
   openSheet("More", null, (s) => {
     const m = el("div", "mlist");
     m.append(btn("ghost", "Enter a game from a scorebook", () => openScorebook()));
-    m.append(btn("ghost", "Export all stats (for scouting report)", exportCSV));
+    m.append(btn("ghost", "Export stats for Claude", exportCSV));
+    m.append(btn("ghost", "Import from Claude (recaps, Player Breakdown)", () => openImport(openMenu, "More")));
     const inc = !!S.settings.includeScrim;
     m.append(btn("ghost", `Include scrimmages in averages: ${inc ? "On" : "Off"}`, () => {
       S.settings = { ...S.settings, includeScrim: !inc }; merge("settings", "main", { includeScrim: !inc }); openMenu();
