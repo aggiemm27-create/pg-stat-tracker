@@ -320,8 +320,9 @@ function renderHome() {
   const p = S.profile || {};
   $("h-av").innerHTML = avatarHTML(p);
   $("h-name").textContent = p.name || "Player";
-  $("h-sub").textContent = [p.position || "Point Guard", SEASON_LABEL].join(" · ");
+  $("h-sub").textContent = p.position || "Point Guard";
   if ($("h-team")) $("h-team").textContent = TEAM_NAME;
+  if ($("h-year")) $("h-year").textContent = SEASON_LABEL;
   syncBadge();
   renderTestBox();
   renderSpaceWarn();
