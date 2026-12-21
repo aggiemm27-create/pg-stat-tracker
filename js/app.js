@@ -1881,7 +1881,7 @@ async function openShareCard(gid = null) {
       ${mode === "game" ? `<select class="pc-ovl-pick" aria-label="Pick a game">${games.map((g) => `<option value="${esc(g.id)}"${g.id === pick ? " selected" : ""}>${esc(fmtShort(g.date) + " · " + g.opp)}${hasScore(g) ? " · " + esc(scoreText(g)) : ""}</option>`).join("")}</select>` : ""}
       ${gm && hasScore(gm) && !VIEW_KEY ? `<div class="pc-ovl-seg seg pc-ovl-score"><button type="button" data-sc="show" aria-pressed="${!gm.scoreOff}">Show score</button><button type="button" data-sc="hide" aria-pressed="${!!gm.scoreOff}">Hide score</button></div>` : ""}
       ${(S.profile || {}).cutout && S.profileAnim && S.profileAnim.cutoutEnd && !(gm && gm.photoAt) ? `<div class="pc-ovl-seg seg pc-ovl-photo"><button type="button" data-ph="smiling" aria-pressed="${sharePhotoPick() === "smiling"}">Smiling</button><button type="button" data-ph="serious" aria-pressed="${sharePhotoPick() === "serious"}">Serious</button></div>` : ""}
-      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>${!gm && (S.profile || {}).cutout ? `<div class="pc-anim-acts"><button type="button" class="pc-vidbtn pc-gifbtn">▶ Animated GIF</button></div><p class="pc-anim-help">The GIF plays by itself in texts (smiling to serious).</p>` : ""}<p class="pc-ovl-msg"></p>`;
+      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>${!gm && (S.profile || {}).cutout ? `<div class="pc-anim-acts"><button type="button" class="pc-vidbtn pc-gifbtn">▶ GIF<small>for texts</small></button>${window.MediaRecorder ? `<button type="button" class="pc-vidbtn pc-movbtn">▶ Video<small>for Instagram</small></button>` : ""}</div><p class="pc-anim-help">Both animate smiling to serious and play by themselves.</p>` : ""}<p class="pc-ovl-msg"></p>`;
     ov.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { if (b.disabled) return; mode = b.dataset.m; draw(); }));
     const sel = ov.querySelector(".pc-ovl-pick"); if (sel) sel.onchange = () => { pick = sel.value; draw(); };
     // Show / Hide score: remembered on that game (the son's card follows it).
@@ -1891,6 +1891,7 @@ async function openShareCard(gid = null) {
       const i = games.findIndex((g) => g.id === gm.id); if (i >= 0) games[i] = ng; draw();
     }));
     wire();
+    const vb = ov.querySelector(".pc-movbtn"); if (vb) vb.onclick = () => makeCardVideo(ov, () => draw());
     ov.querySelectorAll("[data-ph]").forEach((b) => (b.onclick = () => { if (sharePhotoPick() === b.dataset.ph) return; try { localStorage.setItem("pgSharePhoto", b.dataset.ph); } catch {} draw(); }));
     const gb2 = ov.querySelector(".pc-gifbtn"); if (gb2) gb2.onclick = () => makeCardGif(ov, () => draw());
   };
@@ -2045,7 +2046,7 @@ async function makeCardGif(ov, back) {
   const blob = new Blob([Uint8Array.from(bytes)], { type: "image/gif" }), file = new File([blob], `${A.name}-card.gif`, { type: "image/gif" }), url = URL.createObjectURL(blob);
   ov.innerHTML = `<img class="pc-tc" src="${url}" alt="Animated card">
     <div class="pc-ovl-acts"><button type="button" class="cl">Back</button><button type="button" class="sh">Share GIF</button></div>
-    <p class="pc-ovl-msg">${(blob.size / 1048576).toFixed(1)} MB GIF · plays once</p><button type="button" class="pc-vidbtn gif-again">↻ Play again</button>`;
+    <p class="pc-ovl-msg">${(blob.size / 1048576).toFixed(1)} MB GIF</p><button type="button" class="pc-vidbtn gif-again">↻ Play again</button>`;
   ov.querySelector(".gif-again").onclick = () => { const im = ov.querySelector("img.pc-tc"); im.src = ""; im.src = url; };
   ov.querySelector(".cl").onclick = () => { URL.revokeObjectURL(url); back(); };
   ov.querySelector(".sh").onclick = async () => {
