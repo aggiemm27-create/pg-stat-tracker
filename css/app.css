@@ -435,3 +435,6 @@ canvas.chart{cursor:default}
 @media (prefers-reduced-motion:reduce){.pc-photo.play .pc-start,.pc-photo.play .pc-end,.pc-photo.play .pc-sweep{animation:none}}
 .pc-vidbtn{display:block;margin:10px auto 0;border:2px solid var(--gold);background:transparent;color:var(--gold);font-weight:800;border-radius:999px;padding:12px 22px;font-size:1rem}
 .pc-vidrec{max-height:70vh}
+.pc-anim-acts{display:flex;gap:10px;justify-content:center;margin-top:10px}
+.pc-anim-acts .pc-vidbtn{margin:0}
+.pc-anim-help{color:#c8d3e8;font-size:.82rem;text-align:center;margin:6px 0 0}

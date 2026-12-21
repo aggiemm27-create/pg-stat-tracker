@@ -1876,7 +1876,7 @@ async function openShareCard(gid = null) {
     ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="season" aria-pressed="${mode === "season"}">Season</button><button type="button" data-m="game" aria-pressed="${mode === "game"}"${games.length ? "" : " disabled"}>One game</button></div>
       ${mode === "game" ? `<select class="pc-ovl-pick" aria-label="Pick a game">${games.map((g) => `<option value="${esc(g.id)}"${g.id === pick ? " selected" : ""}>${esc(fmtShort(g.date) + " · " + g.opp)}${hasScore(g) ? " · " + esc(scoreText(g)) : ""}</option>`).join("")}</select>` : ""}
       ${gm && hasScore(gm) && !VIEW_KEY ? `<div class="pc-ovl-seg seg pc-ovl-score"><button type="button" data-sc="show" aria-pressed="${!gm.scoreOff}">Show score</button><button type="button" data-sc="hide" aria-pressed="${!!gm.scoreOff}">Hide score</button></div>` : ""}
-      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>${!gm && (S.profile || {}).cutout && window.MediaRecorder ? `<button type="button" class="pc-vidbtn">▶ Make video (animated)</button>` : ""}<p class="pc-ovl-msg"></p>`;
+      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>${!gm && (S.profile || {}).cutout ? `<div class="pc-anim-acts"><button type="button" class="pc-vidbtn pc-gifbtn">▶ Animated GIF</button>${window.MediaRecorder ? `<button type="button" class="pc-vidbtn pc-movbtn">▶ Video</button>` : ""}</div><p class="pc-anim-help">GIF plays by itself in texts. Video is best for Instagram.</p>` : ""}<p class="pc-ovl-msg"></p>`;
     ov.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { if (b.disabled) return; mode = b.dataset.m; draw(); }));
     const sel = ov.querySelector(".pc-ovl-pick"); if (sel) sel.onchange = () => { pick = sel.value; draw(); };
     // Show / Hide score: remembered on that game (the son's card follows it).
@@ -1886,7 +1886,8 @@ async function openShareCard(gid = null) {
       const i = games.findIndex((g) => g.id === gm.id); if (i >= 0) games[i] = ng; draw();
     }));
     wire();
-    const vb = ov.querySelector(".pc-vidbtn"); if (vb) vb.onclick = () => makeCardVideo(ov, () => draw());
+    const vb = ov.querySelector(".pc-movbtn"); if (vb) vb.onclick = () => makeCardVideo(ov, () => draw());
+    const gb2 = ov.querySelector(".pc-gifbtn"); if (gb2) gb2.onclick = () => makeCardGif(ov, () => draw());
   };
   const wire = () => {
   ov.querySelector(".cl").onclick = close;
@@ -1905,18 +1906,18 @@ async function openShareCard(gid = null) {
 
 // Animated season card: the same opening animation as the Player Card (fade in, slow gold sweep, change to the
 // ending photo), recorded on the phone as a ~4.5 s video (MP4 on iPhone). Nothing is saved to the database.
-async function makeCardVideo(ov, back) {
-  const p = S.profile || {}, msg = (t) => { const m = ov.querySelector(".pc-ovl-msg"); if (m) m.textContent = t; };
-  const box = {}, base = await drawShareCard(null, { photoBox: box });
+// Draws the animated season card at time t (ms) onto its own canvas. Used by the video and the GIF.
+async function cardAnimator(SC) {
+  const p = S.profile || {}, box = {}, base = await drawShareCard(null, { photoBox: box });
   const [st, en] = await Promise.all([loadImg(p.cutout), loadImg(S.profileAnim && S.profileAnim.cutoutEnd)]);
-  if (!st || !box.r) { msg("Add his cutout in Edit player first."); return; }
-  const SC = 0.72, W = Math.round(base.width * SC), H = Math.round(base.height * SC), r = box.r;
-  const out = document.createElement("canvas"); out.width = W; out.height = H; const x = out.getContext("2d");
+  if (!st || !box.r) return null;
+  const W = Math.round(base.width * SC), H = Math.round(base.height * SC), r = box.r;
+  const out = document.createElement("canvas"); out.width = W; out.height = H; const x = out.getContext("2d", { willReadFrequently: true });
   const glow = document.createElement("canvas"); glow.width = Math.round(r.w); glow.height = Math.round(r.h); const gx = glow.getContext("2d");
   const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2), clamp = (v) => Math.max(0, Math.min(1, v));
   const FADE = 800, SW0 = 800, SW = 2800, END = 3600, TOTAL = 4600;
   const frame = (t) => {
-    x.drawImage(base, 0, 0, W, H);
+    x.globalAlpha = 1; x.drawImage(base, 0, 0, W, H);
     x.save(); x.scale(SC, SC);
     x.globalAlpha = clamp(t / FADE); x.drawImage(st, r.x, r.y, r.w, r.h);
     if (en) { x.globalAlpha = ease(clamp((t / END - 0.52) / 0.28)); x.drawImage(en, r.x, r.y, r.w, r.h); }
@@ -1932,6 +1933,16 @@ async function makeCardVideo(ov, back) {
     }
     x.restore(); x.globalAlpha = 1;
   };
+  const pr = { x: Math.floor(r.x * SC), y: Math.floor(r.y * SC), w: Math.ceil(r.w * SC) + 1, h: Math.ceil(r.h * SC) + 1 };
+  pr.w = Math.min(pr.w, W - pr.x); pr.h = Math.min(pr.h, H - pr.y);
+  return { out, x, W, H, frame, TOTAL, rect: pr, name: (p.name || "player").replace(/[^\w]+/g, "-") };
+}
+
+async function makeCardVideo(ov, back) {
+  const msg = (t) => { const m = ov.querySelector(".pc-ovl-msg"); if (m) m.textContent = t; };
+  const A = await cardAnimator(0.72);
+  if (!A) { msg("Add his cutout in Edit player first."); return; }
+  const { out, frame, TOTAL } = A, p = { name: A.name };
   const type = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
   if (!type || !out.captureStream) { msg("This phone can't make videos here. Share image still works."); return; }
   ov.innerHTML = `<p class="pc-ovl-msg">Making the video… (about 5 seconds)</p>`; ov.append(out); out.className = "pc-tc pc-vidrec";
@@ -1944,11 +1955,93 @@ async function makeCardVideo(ov, back) {
   await new Promise((ok) => { const step = () => { const t = performance.now() - t0; frame(Math.min(t, TOTAL)); if (t < TOTAL) requestAnimationFrame(step); else ok(); }; requestAnimationFrame(step); });
   rec.stop(); await done;
   const ext = type.includes("mp4") ? "mp4" : "webm", blob = new Blob(parts, { type: type.split(";")[0] });
-  const file = new File([blob], `${(p.name || "player").replace(/[^\w]+/g, "-")}-card.${ext}`, { type: blob.type });
+  const file = new File([blob], `${p.name}-card.${ext}`, { type: blob.type });
   const url = URL.createObjectURL(blob);
   ov.innerHTML = `<video class="pc-tc" src="${url}" autoplay muted loop playsinline></video>
     <div class="pc-ovl-acts"><button type="button" class="cl">Back</button><button type="button" class="sh">Share video</button></div>
     <p class="pc-ovl-msg">${(blob.size / 1048576).toFixed(1)} MB video</p>`;
+  ov.querySelector(".cl").onclick = () => { URL.revokeObjectURL(url); back(); };
+  ov.querySelector(".sh").onclick = async () => {
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+      else { const a = document.createElement("a"); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove(); }
+    } catch (e) { if (e && e.name !== "AbortError") msg("Couldn't open the share sheet. Try again."); }
+  };
+}
+
+// ---- Animated GIF of the season card: plays by itself in Messages, once (no loop). Small GIF encoder below:
+// one 255-color palette (median cut over the first, middle and last frames), light ordered dithering, LZW.
+// After the first full frame, each frame only stores the photo area (the rest of the card doesn't change).
+function gifPalette(samples) { // samples: Uint8 RGB triples -> [[r,g,b] x up to 255]
+  let boxes = [Array.from({ length: samples.length / 3 }, (_, i) => i)];
+  const ch = (b, c) => { let lo = 255, hi = 0; for (const i of b) { const v = samples[i * 3 + c]; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; };
+  while (boxes.length < 255) {
+    let bi = -1, bc = 0, br = -1;
+    boxes.forEach((b, i) => { if (b.length < 2) return; for (let c = 0; c < 3; c++) { const r = ch(b, c); if (r > br) { br = r; bi = i; bc = c; } } });
+    if (bi < 0 || br <= 0) break;
+    const b = boxes[bi].sort((i, j) => samples[i * 3 + bc] - samples[j * 3 + bc]), m = b.length >> 1;
+    boxes.splice(bi, 1, b.slice(0, m), b.slice(m));
+  }
+  return boxes.map((b) => { const t = [0, 0, 0]; for (const i of b) for (let c = 0; c < 3; c++) t[c] += samples[i * 3 + c]; return t.map((v) => Math.round(v / b.length)); });
+}
+function gifLZW(idx, minCode = 8) {
+  const out = [], clear = 1 << minCode, eoi = clear + 1; let size = minCode + 1, next = eoi + 1, dict = new Map(), cur = 0, bits = 0;
+  const emit = (code) => { cur |= code << bits; bits += size; while (bits >= 8) { out.push(cur & 255); cur >>>= 8; bits -= 8; } };
+  emit(clear); let w = idx[0];
+  for (let i = 1; i < idx.length; i++) {
+    const k = idx[i], key = w * 4096 + k, v = dict.get(key);
+    if (v !== undefined) { w = v; continue; }
+    emit(w);
+    if (next < 4096) { dict.set(key, next++); if (next > (1 << size) && size < 12) size++; }
+    else { emit(clear); dict = new Map(); size = minCode + 1; next = eoi + 1; }
+    w = k;
+  }
+  emit(w); emit(eoi); if (bits > 0) out.push(cur & 255);
+  const blocks = [minCode]; for (let i = 0; i < out.length; i += 255) { const n = Math.min(255, out.length - i); blocks.push(n, ...out.slice(i, i + n)); } blocks.push(0);
+  return blocks;
+}
+async function makeCardGif(ov, back) {
+  const msg = (t) => { const m = ov.querySelector(".pc-ovl-msg"); if (m) m.textContent = t; };
+  const A = await cardAnimator(0.5);
+  if (!A) { msg("Add his cutout in Edit player first."); return; }
+  ov.innerHTML = `<p class="pc-ovl-msg">Making the GIF… <span class="gif-pct">0%</span></p>`;
+  const pct = (v) => { const e = ov.querySelector(".gif-pct"); if (e) e.textContent = Math.round(v) + "%"; };
+  const { x, W, H, frame, TOTAL, rect } = A, FPS = 12, step = 1000 / FPS, times = [];
+  for (let t = 0; t <= TOTAL; t += step) times.push(t);
+  // palette from a few key frames
+  const samp = []; for (const t of [0, 700, 1800, 2600, TOTAL]) { frame(t); const d = x.getImageData(0, 0, W, H).data; for (let i = 0; i < d.length; i += 4 * 7) samp.push(d[i], d[i + 1], d[i + 2]); }
+  const pal = gifPalette(Uint8Array.from(samp)), cache = new Int16Array(32768).fill(-1);
+  const near = (r, g, b) => { const k = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3); let v = cache[k]; if (v >= 0) return v; let best = 0, bd = 1e9; for (let i = 0; i < pal.length; i++) { const p = pal[i], dd = (p[0] - r) ** 2 + (p[1] - g) ** 2 + (p[2] - b) ** 2; if (dd < bd) { bd = dd; best = i; } } cache[k] = best; return best; };
+  const BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v / 16 - 0.5) * 10);
+  const indexed = (rx, ry, rw, rh) => { const d = x.getImageData(rx, ry, rw, rh).data, o = new Uint8Array(rw * rh);
+    for (let y = 0, i = 0; y < rh; y++) for (let xx = 0; xx < rw; xx++, i++) { const q = BAY[((ry + y) & 3) * 4 + ((rx + xx) & 3)], j = i * 4; o[i] = near(Math.max(0, Math.min(255, d[j] + q)), Math.max(0, Math.min(255, d[j + 1] + q)), Math.max(0, Math.min(255, d[j + 2] + q))); }
+    return o; };
+  const bytes = [], push = (...a) => { for (const v of a) bytes.push(v); }, u16 = (v) => push(v & 255, v >> 8);
+  push(...[..."GIF89a"].map((c) => c.charCodeAt(0))); u16(W); u16(H); push(0xf7, 0, 0); // global color table, 256 entries
+  for (let i = 0; i < 256; i++) { const p = pal[i] || [0, 0, 0]; push(p[0], p[1], p[2]); }
+  // no NETSCAPE loop block: the GIF plays once and stops on the last frame
+  const frames = []; let prev = null;
+  for (let n = 0; n < times.length; n++) {
+    frame(times[n]);
+    const full = n === 0, r = full ? { x: 0, y: 0, w: W, h: H } : rect, ix = indexed(r.x, r.y, r.w, r.h);
+    if (!full && prev && prev.length === ix.length) { let same = true; for (let i = 0; i < ix.length; i += 7) if (ix[i] !== prev[i]) { same = false; break; } if (same) { frames[frames.length - 1].delay += step; continue; } }
+    frames.push({ r, ix, delay: step }); prev = full ? null : ix;
+    if (n % 3 === 0) { pct((70 * n) / times.length); await new Promise((ok) => setTimeout(ok, 0)); }
+  }
+  frames[frames.length - 1].delay += 1500; // rest on the last frame
+  for (let f = 0; f < frames.length; f++) {
+    const { r, ix, delay } = frames[f], cs = Math.max(2, Math.round(delay / 10));
+    push(0x21, 0xf9, 4, 0x04); u16(cs); push(0, 0); // graphic control: leave in place
+    push(0x2c); u16(r.x); u16(r.y); u16(r.w); u16(r.h); push(0);
+    const lz = gifLZW(ix); for (let i = 0; i < lz.length; i += 65536) push(...lz.slice(i, i + 65536));
+    pct(70 + (30 * (f + 1)) / frames.length); await new Promise((ok) => setTimeout(ok, 0));
+  }
+  push(0x3b);
+  const blob = new Blob([Uint8Array.from(bytes)], { type: "image/gif" }), file = new File([blob], `${A.name}-card.gif`, { type: "image/gif" }), url = URL.createObjectURL(blob);
+  ov.innerHTML = `<img class="pc-tc" src="${url}" alt="Animated card">
+    <div class="pc-ovl-acts"><button type="button" class="cl">Back</button><button type="button" class="sh">Share GIF</button></div>
+    <p class="pc-ovl-msg">${(blob.size / 1048576).toFixed(1)} MB GIF · plays once</p><button type="button" class="pc-vidbtn gif-again">↻ Play again</button>`;
+  ov.querySelector(".gif-again").onclick = () => { const im = ov.querySelector("img.pc-tc"); im.src = ""; im.src = url; };
   ov.querySelector(".cl").onclick = () => { URL.revokeObjectURL(url); back(); };
   ov.querySelector(".sh").onclick = async () => {
     try {
