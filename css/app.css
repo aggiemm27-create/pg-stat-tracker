@@ -438,3 +438,5 @@ canvas.chart{cursor:default}
 .pc-anim-acts{display:flex;gap:10px;justify-content:center;margin-top:10px}
 .pc-anim-acts .pc-vidbtn{margin:0}
 .pc-anim-help{color:#c8d3e8;font-size:.82rem;text-align:center;margin:6px 0 0}
+.pc-vidbtn small{display:block;font-size:.72rem;font-weight:700;opacity:.85;margin-top:1px}
+.pc-anim-acts .pc-vidbtn{line-height:1.1;padding:9px 20px}
