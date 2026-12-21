@@ -322,6 +322,7 @@ function renderHome() {
   $("h-sub").textContent = [p.position || "Point Guard", "David Brearley", SEASON_LABEL].join(" · ");
   syncBadge();
   renderTestBox();
+  renderSpaceWarn();
 
   // Next game card
   const live = liveGame(), up = upcoming(), next = live || up[0];
@@ -1567,9 +1568,10 @@ function gamePhotoSection(s, g, redraw) {
   // Redraw the game page but stay at the same spot (redrawing normally jumps to the top).
   const reopen = () => { const y = $("sheet").scrollTop; redraw(); $("sheet").scrollTop = y; requestAnimationFrame(() => ($("sheet").scrollTop = y)); };
   s.append(el("div", "secttl", `Game photos${ids.length && !VIEW_KEY ? ` (${ids.length} of ${MAX_GAME_PHOTOS})` : ""}`));
-  const save = (photos, cardPhoto, msg) => {
-    const changed = cardPhoto !== card;
-    saveGame({ ...g, photos, cardPhoto: cardPhoto || null, photoAt: cardPhoto ? (changed ? Date.now() : g.photoAt) : null });
+  const save = (photos, cardPhoto, msg, sizes = {}) => {
+    const changed = cardPhoto !== card, photoSize = {};
+    photos.forEach((id) => { const n = sizes[id] || (g.photoSize && g.photoSize[id]); if (n) photoSize[id] = n; });
+    saveGame({ ...g, photos, cardPhoto: cardPhoto || null, photoSize, photoAt: cardPhoto ? (changed ? Date.now() : g.photoAt) : null });
     queueShare(); reopen(); if (msg) toast(msg, false);
   };
   if (ids.length) {
@@ -1599,13 +1601,13 @@ function gamePhotoSection(s, g, redraw) {
   f.onchange = async () => {
     const files = [...(f.files || [])].slice(0, MAX_GAME_PHOTOS - ids.length); if (!files.length) return;
     try {
-      const added = [];
+      const added = [], sizes = {};
       for (const file of files) {
         const ph = await resizeGamePhoto(file), id = `${g.id}_${Date.now()}_${added.length}`;
-        put("gamePhotos", id, { photo: ph }); photoDocCache[id] = ph; added.push(id);
+        put("gamePhotos", id, { photo: ph }); photoDocCache[id] = ph; added.push(id); sizes[id] = ph.length;
       }
       const all = [...ids, ...added];
-      save(all, card || all[0], added.length > 1 ? `${added.length} photos added` : "Photo added");
+      save(all, card || all[0], added.length > 1 ? `${added.length} photos added` : "Photo added", sizes);
     } catch (e) { toast(e.message, false); }
   };
   if (ids.length < MAX_GAME_PHOTOS) { const a = btn("ghost", ids.length ? "Add more photos" : "Add photos", () => f.click()); a.classList.add("gp-add"); s.append(a); }
@@ -2203,6 +2205,7 @@ function openMenu() {
     }));
     m.append(btn("ghost", "Edit player", () => openPlayer()));
     m.append(btn("ghost", S.settings.shareKey ? "Son's card link (on)" : "Son's card link", openSonLink));
+    m.append(btn("ghost", `Storage and archive · ${spaceUse().pct}% used`, () => openStorage(openMenu, "More")));
     m.append(armed(btn("ghost danger", "Sign out"), "Tap again to sign out", async () => { closeSheet(false); S.unsubs.forEach((u) => u()); S.unsubs = []; await signOut(auth); }));
     s.append(m);
     s.append(el("p", "help", `Signed in as ${esc(S.user ? S.user.email : "")}`));
@@ -2210,12 +2213,163 @@ function openMenu() {
 }
 $("h-menu").onclick = openMenu;
 
+// ---------------------------------------------------------------------------
+// Storage and archive: the app's own count of how much database space it uses (Firebase's
+// free plan has about 1 GB), a warning on Home at 75%, a zip archive of every photo + the
+// stats, and Free up space (removes archived photos except each game's card photo).
+// ---------------------------------------------------------------------------
+const SPACE_LIMIT = 1024 ** 3, SPACE_WARN = 75, PHOTO_GUESS = 300000;
+const realGames = () => S.rawGames.filter((g) => !g.test);
+function spaceUse() {
+  let photos = 0, unknown = 0, count = 0;
+  realGames().forEach((g) => photoIds(g).forEach((id) => {
+    count++;
+    const n = (g.photoSize && g.photoSize[id]) || (photoDocCache[id] && photoDocCache[id].length);
+    if (n) photos += n; else { photos += PHOTO_GUESS; unknown++; }
+  }));
+  const docs = realGames().length + S.rawPlays.length + 3;
+  const stats = JSON.stringify(realGames()).length + JSON.stringify(S.rawPlays).length + JSON.stringify(S.profile || {}).length + docs * 300;
+  const son = S.settings.shareKey ? photos + stats : 0; // his card keeps its own copy
+  const total = photos + stats + son;
+  return { photos, stats, son, total, count, unknown, pct: Math.max(0, Math.round((total / SPACE_LIMIT) * 100)) };
+}
+const mb = (n) => (n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(2) + " GB" : n >= 1024 ** 2 ? (n / 1024 ** 2).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+function renderSpaceWarn() {
+  const box = $("h-space"); if (!box) return;
+  const u = VIEW_KEY ? null : spaceUse();
+  box.hidden = !u || u.pct < SPACE_WARN; box.innerHTML = "";
+  if (box.hidden) return;
+  box.append(el("b", "", `Database space is ${u.pct}% full`), el("span", "", "Download an archive, then free up space ›"));
+  box.onclick = () => openStorage(home, "Home");
+}
+
+// Fill in sizes for photos added before sizes were saved (one game doc write per game).
+async function measurePhotos() {
+  let changed = false;
+  for (const g of realGames()) {
+    const miss = photoIds(g).filter((id) => !(g.photoSize && g.photoSize[id]));
+    if (!miss.length) continue;
+    const photoSize = { ...(g.photoSize || {}) };
+    for (const id of miss) { const ph = await getPhotoDoc(id); if (ph) photoSize[id] = ph.length; }
+    saveGame({ ...g, photoSize }); changed = true;
+  }
+  return changed;
+}
+
+let storageBack = null, storageBackLabel = "More";
+function openStorage(back, label) {
+  if (back) { storageBack = back; storageBackLabel = label || "More"; }
+  const u = spaceUse(), arc = S.settings.archive || null;
+  const arcSet = new Set((arc && arc.ids) || []);
+  const extra = []; // archived photos that aren't a card photo
+  realGames().forEach((g) => { const card = cardPhotoId(g); photoIds(g).forEach((id) => { if (arcSet.has(id) && id !== card) extra.push({ g, id }); }); });
+  const extraBytes = extra.reduce((t, { g, id }) => t + ((g.photoSize && g.photoSize[id]) || PHOTO_GUESS), 0) * (S.settings.shareKey ? 2 : 1);
+  openSheet("Storage and archive", "Firebase free plan: about 1 GB", (s) => {
+    const meter = el("div", "st-meter" + (u.pct >= SPACE_WARN ? " warn" : ""), `<div class="st-big">${mb(u.total)} <small>of about 1 GB · ${u.pct}%</small></div>
+      <div class="st-bar"><i style="width:${Math.min(100, Math.max(1, (u.total / SPACE_LIMIT) * 100)).toFixed(1)}%"></i></div>`);
+    s.append(meter);
+    s.append(el("div", "st-rows", `<div><span>Game photos (${u.count})</span><b>${mb(u.photos)}</b></div>
+      ${S.settings.shareKey ? `<div><span>Son's card copy</span><b>${mb(u.son)}</b></div>` : ""}
+      <div><span>Stats and player info</span><b>${mb(u.stats)}</b></div>`));
+    if (u.unknown) {
+      s.append(el("p", "help st-note", `Checking the size of ${u.unknown} photo${u.unknown === 1 ? "" : "s"}…`));
+      measurePhotos().then((ch) => { if (ch && $("sin").querySelector(".st-note")) openStorage(); });
+    }
+    s.append(el("p", "help", `This is the app's own count. A banner shows on Home if it passes ${SPACE_WARN}%. Firebase's exact numbers are in the Firebase console under Usage.`));
+
+    s.append(el("div", "secttl", "Archive"));
+    s.append(el("p", "help", "Downloads one zip file with every game photo (a folder for each game), his player photos, and all stats. Save it to Files, iCloud Drive or your computer."));
+    if (arc) s.append(el("p", "help", `Last archive: ${esc(fmtLong(arc.date))} · ${arc.ids.length} photo${arc.ids.length === 1 ? "" : "s"}`));
+    const dl = btn("save", "Download archive", () => downloadArchive(dl)); s.append(dl);
+
+    s.append(el("div", "secttl", "Free up space"));
+    if (!extra.length) {
+      s.append(el("p", "help", arc ? "Nothing to free up. Every archived photo left is a game's card photo." : "Download an archive first. Then this removes the archived photos from the app, except each game's card photo."));
+      return;
+    }
+    s.append(el("p", "help", `Removes ${extra.length} archived photo${extra.length === 1 ? "" : "s"} from the app (about ${mb(extraBytes)}), including your son's copy. Each game keeps its card photo, and all stats stay. The removed photos are in your archive file.`));
+    s.append(armed(btn("ghost danger", `Free up ${mb(extraBytes)}`), `Tap again: remove ${extra.length} photo${extra.length === 1 ? "" : "s"}`, () => {
+      const byGame = {};
+      extra.forEach(({ g, id }) => { (byGame[g.id] = byGame[g.id] || { g, ids: [] }).ids.push(id); remove("gamePhotos", id); delete photoDocCache[id]; });
+      Object.values(byGame).forEach(({ g, ids }) => {
+        const keep = photoIds(g).filter((x) => !ids.includes(x)), photoSize = {};
+        keep.forEach((x) => { if (g.photoSize && g.photoSize[x]) photoSize[x] = g.photoSize[x]; });
+        saveGame({ ...g, photos: keep, photoSize });
+      });
+      queueShare(); renderSpaceWarn(); openStorage(); toast(`${extra.length} photo${extra.length === 1 ? "" : "s"} removed`, false);
+    }));
+  }, { back: () => storageBack(), backLabel: storageBackLabel });
+}
+
+// Minimal zip writer (no compression; photos don't shrink anyway).
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function makeZip(files) { // files: [{ name, data: Uint8Array }]
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  const d = new Date(), dosT = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dosD = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  files.forEach(({ name, data }) => {
+    const nm = enc.encode(name), crc = crc32(data), h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dosT, 2], [12, dosD, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, nm.length, 2], [28, 0, 2]]
+      .forEach(([o, v, n]) => (n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dosT, 2], [14, dosD, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, nm.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]]
+      .forEach(([o, v, n]) => (n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true)));
+    parts.push(new Uint8Array(h.buffer), nm, data); central.push(new Uint8Array(c.buffer), nm);
+    off += 30 + nm.length + data.length;
+  });
+  const cdSize = central.reduce((t, x) => t + x.length, 0), e = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, files.length, 2], [10, files.length, 2], [12, cdSize, 4], [16, off, 4], [20, 0, 2]]
+    .forEach(([o, v, n]) => (n === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true)));
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: "application/zip" });
+}
+const dataUrlBytes = (u) => { const b = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+const safeName = (t) => String(t).replace(/@/g, "at").replace(/[^A-Za-z0-9 .\-]+/g, "").replace(/\s+/g, " ").trim() || "Game";
+
+async function downloadArchive(b) {
+  const label = b.textContent; b.disabled = true;
+  try {
+    const top = `PG Stats Archive ${todayStr()}`, files = [], ids = [];
+    files.push({ name: `${top}/Stats/pg-stats-${todayStr()}.csv`, data: new TextEncoder().encode(buildCSV()) });
+    const p = S.profile || {};
+    if (p.photo) files.push({ name: `${top}/Player/photo.jpg`, data: dataUrlBytes(p.photo) });
+    if (p.cutout) files.push({ name: `${top}/Player/cutout.png`, data: dataUrlBytes(p.cutout) });
+    const games = realGames().filter((g) => photoIds(g).length).sort((a, c) => a.date.localeCompare(c.date));
+    const total = games.reduce((t, g) => t + photoIds(g).length, 0); let n = 0, missing = 0;
+    for (const g of games) {
+      const card = cardPhotoId(g), folder = `${top}/Photos/${g.date} ${safeName(g.opp)}`;
+      let i = 0;
+      for (const id of photoIds(g)) {
+        b.textContent = `Getting photos ${++n} of ${total}…`;
+        const ph = await getPhotoDoc(id);
+        if (!ph) { missing++; continue; }
+        i++; files.push({ name: `${folder}/photo-${i}${id === card ? "-card" : ""}.jpg`, data: dataUrlBytes(ph) }); ids.push(id);
+      }
+    }
+    b.textContent = "Making the zip…";
+    const zip = makeZip(files), name = `pg-stats-archive-${todayStr()}.zip`, file = new File([zip], name, { type: "application/zip" });
+    let shared = false;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); shared = true; }
+    } catch (e) { if (e && e.name === "AbortError") { b.disabled = false; b.textContent = label; return; } }
+    if (!shared) {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+    }
+    const archive = { date: todayStr(), ids };
+    S.settings = { ...S.settings, archive }; merge("settings", "main", { archive });
+    toast(missing ? `Archive made. ${missing} photo${missing === 1 ? "" : "s"} couldn't be loaded (no signal?) and weren't included.` : `Archive made: ${ids.length} photo${ids.length === 1 ? "" : "s"} + stats (${mb(zip.size)})`, false);
+    openStorage();
+  } catch (e) {
+    b.disabled = false; b.textContent = label; toast("Couldn't make the archive. Try again on WiFi.", false);
+  }
+}
+
 const PLAY_NAMES = { shot: "Shot", ft: "Free throw", ast: "Assist", to: "Turnover", fd: "Foul drawn", fc: "Foul committed", opp: "Opponent shot", ...SIMPLE };
 const AREA = { lay: "Rim", mid: "Mid-range", three: "Three" };
 const yes = (v) => (v ? "Yes" : "");
 // One row per play with every detail in its own column, so the file can be analyzed
 // (scouting report) or opened in a spreadsheet. Scorebook games export as one totals row.
-async function exportCSV() {
+function buildCSV() {
   const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const head = ["Date", "Opponent", "Home/Away", "Game type", "Status", "Not tracked", "Period", "Play #", "Play type", "Description",
     "Points", "Result", "Zone", "Area", "Shot value", "Shot type", "Fast break", "Assisted", "Fouled on shot", "Court X", "Court Y",
@@ -2252,8 +2406,10 @@ async function exportCSV() {
         p.type === "opp" ? f.cat : "", p.type === "opp" ? yes(f.stop) : "", fin]);
     });
   });
-  const csv = rows.map((r) => r.map(q).join(",")).join("\r\n");
-  const name = `pg-stats-${todayStr()}.csv`;
+  return rows.map((r) => r.map(q).join(",")).join("\r\n");
+}
+async function exportCSV() {
+  const csv = buildCSV(), name = `pg-stats-${todayStr()}.csv`;
   const file = new File([csv], name, { type: "text/csv" });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "PG Stats export" }); return; }
