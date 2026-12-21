@@ -1455,7 +1455,10 @@ function pcOverview(c) {
     <div><span>TS%</span><b>${E.ts != null ? E.ts.toFixed(1) : "—"}</b><small>True shooting</small></div>
     <div><span>eFG%</span><b>${E.efg != null ? E.efg.toFixed(1) : "—"}</b><small>Effective FG</small></div>
     <div><span>GmSc</span><b>${E.gs != null ? E.gs.toFixed(1) : "—"}</b><small>Game Score</small></div>
-    <div><span>AST/TO</span><b>${X.play.ato != null ? X.play.ato.toFixed(1) : "—"}</b><small>per turnover</small></div></div>`, "") + `</button>`;
+    <div><span>AST/TO</span><b>${X.play.ato != null ? X.play.ato.toFixed(1) : "—"}</b><small>per turnover</small></div></div>
+    <div class="pc-strip pc-strip2">
+    <div><span>FT Rate</span><b>${E.ftr != null ? E.ftr.toFixed(2) : "—"}</b><small>Free throws per shot</small></div>
+    <div><span>TO%</span><b>${E.tov != null ? E.tov.toFixed(1) : "—"}</b><small>Turnover %</small></div></div>`, "") + `</button>`;
   // Points Responsible For (live games with shooting, free throws and assists tracked).
   const pr = box.filter((x) => prfOK(x.g)).map((x) => ({ ...x, a: assistPts(x.g.id) }));
   if (pr.length) {

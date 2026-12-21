@@ -400,3 +400,4 @@ canvas.chart{cursor:default}
 .nm p.team{margin-top:1px}
 .pc-team{display:block;font-weight:700;margin-bottom:2px}
 .to-sum{margin:6px 0 4px;color:var(--muted);font-size:.9rem} .to-sum b{color:var(--fg)}
+.pc-strip2{grid-template-columns:1fr 1fr;border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
