@@ -1112,6 +1112,7 @@ $("h-log").onclick = openGames;
 if ($("h-season")) $("h-season").onclick = () => openSeasonStats();
 if ($("h-zones")) $("h-zones").onclick = () => { SZ.back = null; openShotZones(); };
 if ($("h-card")) $("h-card").onclick = () => openPlayerCard();
+if ($("h-gallery")) $("h-gallery").onclick = () => openGallery(null);
 
 let chartQ = { gid: null, q: "All" };
 function shotChart(s, g) {
@@ -1162,11 +1163,12 @@ function openGame(gid, fromSched = false) {
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
       saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null, score: null });
-      (fromSched === "home" ? home : fromSched === "season" ? openSeasonStats : fromSched === "card" ? backToCard : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
+      (fromSched === "home" ? home : fromSched === "season" ? openSeasonStats : fromSched === "card" ? backToCard : fromSched === "gallery" ? () => openGallery() : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
     });
     del.style.marginTop = "auto"; s.append(del);
   }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched === "season" ? { back: () => openSeasonStats(), backLabel: "Season Stats" }
     : fromSched === "card" ? { back: backToCard, backLabel: "Player Card" }
+    : fromSched === "gallery" ? { back: () => openGallery(), backLabel: "Photo Gallery" }
     : fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
 }
 
@@ -1382,7 +1384,14 @@ function openPlayerCard(tab, restore = false) {
     hero.querySelector('[data-a="share"]').onclick = () => openShareCard();
     hero.querySelector('[data-a="edit"]').onclick = leaveCard(() => openPlayer(backToCard));
     // Son's view-only card: no Back to Home, no Edit player.
-    if (VIEW_KEY) { hero.querySelector(".pc-circ").style.visibility = "hidden"; hero.querySelector('[data-a="edit"]').remove(); }
+    if (VIEW_KEY) {
+      hero.querySelector(".pc-circ").style.visibility = "hidden";
+      const ed = hero.querySelector('[data-a="edit"]'); ed.textContent = "Photos"; ed.dataset.a = "photos";
+      ed.onclick = leaveCard(() => openGallery(backToCard));
+    }
+    // Tap his photo to see it big.
+    const hp = hero.querySelector(".pc-photo img");
+    if (hp) { hp.style.cursor = "zoom-in"; hp.onclick = () => openPhotoViewer([{ src: hp.getAttribute("src"), cap: name }]); }
     const tabs = el("nav", "pc-tabs");
     [["ov", "Overview"], ["st", "Stats"], ["gl", "Game Log"], ["sp", "Splits"]].forEach(([id, l]) => {
       const b = btn("", l, () => { if (pcTab === "ov") ovScroll = $("sheet").scrollTop; pcTab = id; openPlayerCard(); }); b.setAttribute("aria-selected", id === pcTab); tabs.append(b);
@@ -1519,22 +1528,18 @@ function pcSplits(c) {
 // (time the card photo last changed) tells the rest of the app a card photo exists.
 // Games saved before galleries have photoAt only, with the photo in gamePhotos/<gameId>.
 const MAX_GAME_PHOTOS = 5;
-const photoDocCache = {}, gamePhotoCache = {};
+const photoDocCache = {};
 function photoIds(g) { return g ? (g.photos || (g.photoAt ? [g.id] : [])) : []; }
 function cardPhotoId(g) { const ids = photoIds(g); return ids.includes(g && g.cardPhoto) ? g.cardPhoto : ids[0] || null; }
 async function getPhotoDoc(id) {
   if (!id) return null;
   if (photoDocCache[id] !== undefined) return photoDocCache[id];
-  const d = await fetchDoc("gamePhotos", id);
+  const d = VIEW_KEY ? await fetchDoc("share", `${VIEW_KEY}_ph_${id}`) : await fetchDoc("gamePhotos", id);
   return (photoDocCache[id] = (d && d.photo) || null);
 }
 async function getGamePhoto(g) { // the card photo
   if (!g || !g.photoAt) return null;
-  if (!VIEW_KEY) return getPhotoDoc(cardPhotoId(g));
-  const ck = g.id + ":" + g.photoAt;
-  if (gamePhotoCache[ck] !== undefined) return gamePhotoCache[ck];
-  const d = await fetchDoc("share", `${VIEW_KEY}_g_${g.id}`);
-  return (gamePhotoCache[ck] = (d && d.photo) || null);
+  return getPhotoDoc(cardPhotoId(g));
 }
 function resizeGamePhoto(file) {
   return new Promise((resolve, reject) => {
@@ -1553,44 +1558,43 @@ function resizeGamePhoto(file) {
     img.src = url;
   });
 }
-// Game page section: photo grid (star = card photo), tap one to pick it, then Use on card / Remove.
-// Not on the son's view-only card.
-let gpSel = { gid: null, id: null };
+const oppShort = (g) => g.opp.replace(/\s+HS$/, "");
+// Game page section: photo grid (star = card photo). Tap a photo to see it big; ★ Use on card and Remove
+// are in the big view. The son's view-only card shows the grid without Add / Use on card / Remove.
 function gamePhotoSection(s, g, redraw) {
-  if (VIEW_KEY) return;
+  const ids = photoIds(g), card = cardPhotoId(g);
+  if (VIEW_KEY && !ids.length) return;
   // Redraw the game page but stay at the same spot (redrawing normally jumps to the top).
   const reopen = () => { const y = $("sheet").scrollTop; redraw(); $("sheet").scrollTop = y; requestAnimationFrame(() => ($("sheet").scrollTop = y)); };
-  const ids = photoIds(g), card = cardPhotoId(g);
-  if (gpSel.gid !== g.id || !ids.includes(gpSel.id)) gpSel = { gid: g.id, id: null };
-  s.append(el("div", "secttl", `Game photos${ids.length ? ` (${ids.length} of ${MAX_GAME_PHOTOS})` : ""}`));
+  s.append(el("div", "secttl", `Game photos${ids.length && !VIEW_KEY ? ` (${ids.length} of ${MAX_GAME_PHOTOS})` : ""}`));
   const save = (photos, cardPhoto, msg) => {
     const changed = cardPhoto !== card;
     saveGame({ ...g, photos, cardPhoto: cardPhoto || null, photoAt: cardPhoto ? (changed ? Date.now() : g.photoAt) : null });
     queueShare(); reopen(); if (msg) toast(msg, false);
   };
   if (ids.length) {
-    const grid = el("div", "gp-grid");
-    ids.forEach((id) => {
-      const t = el("button", "gp-th" + (id === gpSel.id ? " sel" : ""));
-      t.type = "button"; t.textContent = "Loading…";
+    const grid = el("div", "gp-grid"), cap = `${oppShort(g)} · ${fmtShort(g.date)}`;
+    const items = ids.map((id) => ({ id, cap, load: () => getPhotoDoc(id) }));
+    const actions = VIEW_KEY ? null : (it) => [
+      it.id !== card && { label: "★ Use on card", fn: () => save(ids, it.id, "Card photo changed") },
+      it.id === card && { label: "★ Card photo", off: true },
+      { label: "Remove", confirm: "Tap again to remove", fn: () => {
+        const rest = ids.filter((x) => x !== it.id); remove("gamePhotos", it.id); delete photoDocCache[it.id];
+        save(rest, it.id === card ? rest[0] || null : card, "Photo removed");
+      } },
+    ].filter(Boolean);
+    ids.forEach((id, i) => {
+      const t = el("button", "gp-th"); t.type = "button"; t.textContent = "Loading…";
       getPhotoDoc(id).then((ph) => {
         t.innerHTML = ph ? `<img src="${esc(ph)}" alt="">` : "Missing";
         if (id === card) t.append(el("span", "gp-star", "★ Card"));
       });
-      t.onclick = () => { gpSel = { gid: g.id, id: id === gpSel.id ? null : id }; reopen(); };
+      t.onclick = () => openPhotoViewer(items, i, { actions });
       grid.append(t);
     });
     s.append(grid);
-    if (gpSel.id) {
-      const sel = gpSel.id, acts = el("div", "mlist gp-acts");
-      if (sel !== card) acts.append(btn("ghost", "★ Use on card", () => { gpSel.id = null; save(ids, sel, "Card photo changed"); }));
-      acts.append(armed(btn("ghost", "Remove"), "Tap again to remove", () => {
-        const rest = ids.filter((x) => x !== sel); remove("gamePhotos", sel); delete photoDocCache[sel]; gpSel.id = null;
-        save(rest, sel === card ? rest[0] || null : card, "Photo removed");
-      }));
-      s.append(acts);
-    }
   }
+  if (VIEW_KEY) return;
   const f = inp("file", "gp-file"); f.accept = "image/*"; f.multiple = true; f.hidden = true;
   f.onchange = async () => {
     const files = [...(f.files || [])].slice(0, MAX_GAME_PHOTOS - ids.length); if (!files.length) return;
@@ -1606,7 +1610,85 @@ function gamePhotoSection(s, g, redraw) {
   };
   if (ids.length < MAX_GAME_PHOTOS) { const a = btn("ghost", ids.length ? "Add more photos" : "Add photos", () => f.click()); a.classList.add("gp-add"); s.append(a); }
   s.append(f);
-  s.append(el("p", "help", ids.length > 1 ? "Tap a photo, then ★ Use on card to put it on this game's share card." : "The starred photo goes on this game's share card. The season card keeps his cutout."));
+  s.append(el("p", "help", ids.length ? "Tap a photo to see it big. ★ Use on card puts it on this game's share card." : "The starred photo goes on this game's share card. The season card keeps his cutout."));
+}
+
+// ---- Big photo view, used anywhere photos appear. items: [{ src } or { load: async () => src, cap }].
+// Swipe or tap ‹ › for the next photo. opts.actions(item) -> buttons [{label, fn, confirm, off}].
+function openPhotoViewer(items, start = 0, opts = {}) {
+  if (!items.length) return;
+  let i = start, armedAt = null;
+  const ov = el("div", "pv"); document.body.append(ov);
+  const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); else if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
+  document.addEventListener("keydown", onKey);
+  const go = (d) => { if (items.length < 2) return; i = (i + d + items.length) % items.length; armedAt = null; paint(); };
+  const paint = async () => {
+    const it = items[i], many = items.length > 1;
+    ov.innerHTML = `<div class="pv-top"><span>${it.cap ? esc(it.cap) : ""}${many ? `<small>${i + 1} of ${items.length}</small>` : ""}</span><button type="button" class="pv-x" aria-label="Close">✕</button></div>
+      <div class="pv-stage"><p class="pv-msg">Loading…</p></div>
+      ${many ? `<button type="button" class="pv-nav pv-prev" aria-label="Previous photo">‹</button><button type="button" class="pv-nav pv-next" aria-label="Next photo">›</button>` : ""}
+      <div class="pv-acts"></div>`;
+    ov.querySelector(".pv-x").onclick = close;
+    if (many) { ov.querySelector(".pv-prev").onclick = () => go(-1); ov.querySelector(".pv-next").onclick = () => go(1); }
+    const acts = ov.querySelector(".pv-acts");
+    (opts.actions ? opts.actions(it) : []).forEach((a, n) => {
+      const b = el("button", "pv-btn" + (a.off ? " off" : ""), esc(armedAt === n ? a.confirm : a.label)); b.type = "button";
+      if (a.off) b.disabled = true;
+      else b.onclick = () => { if (a.confirm && armedAt !== n) { armedAt = n; paint(); return; } close(); a.fn(); };
+      acts.append(b);
+    });
+    const sh = el("button", "pv-btn gold", "Share"); sh.type = "button"; acts.append(sh);
+    const src = it.src || (it.load ? await it.load() : null);
+    if (items[i] !== it || !ov.isConnected) return; // moved on while loading
+    const stage = ov.querySelector(".pv-stage");
+    stage.innerHTML = src ? `<img src="${esc(src)}" alt="">` : `<p class="pv-msg">This photo couldn't be loaded.</p>`;
+    sh.onclick = async () => {
+      if (!src) return;
+      try {
+        const blob = await (await fetch(src)).blob(), ext = blob.type === "image/png" ? "png" : "jpg";
+        const file = new File([blob], `photo.${ext}`, { type: blob.type });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+        else toast("Press and hold the photo, then choose Save or Share.", false);
+      } catch (e) { if (e && e.name !== "AbortError") toast("Press and hold the photo, then choose Save or Share.", false); }
+    };
+  };
+  let x0 = null, y0 = null;
+  ov.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  ov.addEventListener("touchend", (e) => {
+    if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+  });
+  paint();
+}
+
+// ---- Photo Gallery: every game's photos, one row per game (in the order played). Tap a photo to see
+// it big; tap the game name to open the game page.
+let galBack = null;
+function openGallery(back) {
+  if (back !== undefined) galBack = back;
+  const games = S.games.filter((g) => photoIds(g).length && g.status === "done").sort((a, b) => a.date.localeCompare(b.date));
+  const n = games.reduce((t, g) => t + photoIds(g).length, 0);
+  openSheet("Photo Gallery", n ? `${n} photo${n === 1 ? "" : "s"} · ${games.length} game${games.length === 1 ? "" : "s"}` : "Photos by game", (s) => {
+    if (!games.length) {
+      s.append(el("p", "help", VIEW_KEY ? "No game photos yet." : "No photos yet. Open a game and use Add photos under Game photos. They'll show up here, organized by game."));
+      return;
+    }
+    games.forEach((g) => {
+      const ids = photoIds(g), card = cardPhotoId(g), cap = `${oppShort(g)} · ${fmtShort(g.date)}`;
+      const row = el("section", "gal-row");
+      const hd = el("button", "gal-hd", `<b>${esc(oppShort(g))}</b><span>${esc(fmtShort(g.date))} · ${ids.length} photo${ids.length === 1 ? "" : "s"} ›</span>`); hd.type = "button";
+      hd.onclick = () => openGame(g.id, "gallery");
+      const strip = el("div", "gal-strip"), items = ids.map((id) => ({ id, cap, load: () => getPhotoDoc(id) }));
+      ids.forEach((id, i) => {
+        const t = el("button", "gal-th"); t.type = "button"; t.textContent = "…";
+        getPhotoDoc(id).then((ph) => { t.innerHTML = ph ? `<img src="${esc(ph)}" alt="">` : "Missing"; if (id === card && ids.length > 1) t.append(el("span", "gp-star", "★")); });
+        t.onclick = () => openPhotoViewer(items, i);
+        strip.append(t);
+      });
+      row.append(hd, strip); s.append(row);
+    });
+  }, galBack ? { back: galBack, backLabel: VIEW_KEY ? "Player Card" : "Home" } : { back: home, backLabel: "Home" });
 }
 
 // ---- Share card: a trading-card image (drawn on a canvas) sent through the phone's share sheet.
@@ -1763,11 +1845,39 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
-let shareTimer = null, lastShared = "", lastPhoto = "", sharedGamePhotos = {}; // gameId -> photoAt already copied
+let shareTimer = null, lastShared = "", lastPhoto = "";
+// Son's card gets a copy of every game photo at share/<key>_ph_<photoId>. share/<key>_idx lists what's
+// been copied, so each photo is uploaded once (not on every app open) and removed photos are deleted.
+let pubIdx = null, photoSyncing = false, photoSyncAgain = false;
+async function syncSharePhotos(k, force = false) {
+  if (photoSyncing) { photoSyncAgain = true; return; }
+  photoSyncing = true;
+  try {
+    if (force) pubIdx = new Set();
+    if (!pubIdx) {
+      const d = await fetchDoc("share", k + "_idx");
+      if (d === undefined) return; // offline: try again next time
+      pubIdx = new Set((d && d.ids) || []);
+      if (!d) S.rawGames.forEach((g) => { if (g.photoAt) remove("share", `${k}_g_${g.id}`); }); // older one-photo copies
+    }
+    const want = new Set(S.rawGames.filter((g) => !g.test && g.status === "done").flatMap(photoIds));
+    let changed = force;
+    for (const id of want) {
+      if (pubIdx.has(id)) continue;
+      const ph = await getPhotoDoc(id);
+      if (ph) { put("share", `${k}_ph_${id}`, { photo: ph }); pubIdx.add(id); changed = true; }
+    }
+    for (const id of [...pubIdx]) if (!want.has(id)) { remove("share", `${k}_ph_${id}`); pubIdx.delete(id); changed = true; }
+    if (changed) put("share", k + "_idx", { ids: [...pubIdx] });
+  } finally {
+    photoSyncing = false;
+    if (photoSyncAgain) { photoSyncAgain = false; syncSharePhotos(k); }
+  }
+}
 function queueShare() {
   if (VIEW_KEY || !S.settings.shareKey || !S.loaded.profile) return;
   clearTimeout(shareTimer); shareTimer = setTimeout(publishShare, 2500);
@@ -1778,15 +1888,7 @@ function publishShare(force = false) {
   if (force || js !== lastShared) { lastShared = js; put("share", k, { ...d, updated: Date.now() }); }
   const p = S.profile || {}, ph = JSON.stringify([p.photo || "", p.cutout || ""]);
   if (force || ph !== lastPhoto) { lastPhoto = ph; put("share", k + "_p", { photo: p.photo || "", cutout: p.cutout || "" }); }
-  // Game card photos: copy new or changed ones; delete removed ones.
-  S.rawGames.filter((g) => !g.test && g.status === "done").forEach(async (g) => {
-    const had = sharedGamePhotos[g.id];
-    if (g.photoAt && (force || had !== g.photoAt)) {
-      sharedGamePhotos[g.id] = g.photoAt;
-      const ph = await getPhotoDoc(cardPhotoId(g));
-      if (ph) put("share", `${k}_g_${g.id}`, { photo: ph }); else delete sharedGamePhotos[g.id];
-    } else if (!g.photoAt && had) { delete sharedGamePhotos[g.id]; remove("share", `${k}_g_${g.id}`); }
-  });
+  syncSharePhotos(k, force);
 }
 function openSonLink() {
   const k = S.settings.shareKey;
@@ -1815,7 +1917,8 @@ function openSonLink() {
     s.append(el("p", "help", "His card updates on its own a few seconds after you save or fix a game (once your phone has a signal)."));
     const off = armed(btn("ghost danger", "Turn off this link"), "Tap again: the link stops working", () => {
       remove("share", k); remove("share", k + "_p");
-      S.rawGames.forEach((g) => { if (g.photoAt) remove("share", `${k}_g_${g.id}`); }); sharedGamePhotos = {};
+      S.rawGames.forEach((g) => { if (g.photoAt) remove("share", `${k}_g_${g.id}`); });
+      (pubIdx ? [...pubIdx] : S.rawGames.flatMap(photoIds)).forEach((id) => remove("share", `${k}_ph_${id}`)); remove("share", k + "_idx"); pubIdx = null;
       S.settings = { ...S.settings, shareKey: null }; merge("settings", "main", { shareKey: null });
       lastShared = ""; lastPhoto = ""; openSonLink(); toast("Link turned off", false);
     });
@@ -2041,6 +2144,7 @@ function openPlayer(after) {
   const p = { name: "", number: "", position: "Point Guard", photo: "", cutout: "", height: "", weight: "", grade: "", ...(S.profile || {}) };
   openSheet("Edit player", "Shown on Home and the Player Card", (s) => {
     const row = el("div", "photo"), av = el("div", "av lg", avatarHTML(p));
+    av.onclick = () => { if (p.photo) openPhotoViewer([{ src: p.photo, cap: "Player photo" }]); };
     const file = inp("file", "pl-photo"); file.accept = "image/*"; file.hidden = true;
     const pickB = btn("ghost", p.photo ? "Change photo" : "Add photo", () => file.click());
     const rm = btn("ghost", "Remove", () => { p.photo = ""; av.innerHTML = avatarHTML(p); rm.hidden = true; pickB.textContent = "Add photo"; });
@@ -2063,6 +2167,7 @@ function openPlayer(after) {
     // Cutout photo for the Player Card.
     s.append(el("div", "secttl", "Player Card photo (cutout)"));
     const cutRow = el("div", "photo"), cutPrev = el("div", "pc-cutprev", p.cutout ? `<img src="${esc(p.cutout)}" alt="">` : "No cutout yet");
+    cutPrev.onclick = () => { if (p.cutout) openPhotoViewer([{ src: p.cutout, cap: "Player Card cutout" }]); };
     const cf = inp("file", "pl-cut"); cf.accept = "image/png,image/*"; cf.hidden = true;
     const cutB = btn("ghost", p.cutout ? "Change cutout" : "Add cutout", () => cf.click());
     const cutRm = btn("ghost", "Remove", () => { p.cutout = ""; cutPrev.innerHTML = "No cutout yet"; cutRm.hidden = true; cutB.textContent = "Add cutout"; });
