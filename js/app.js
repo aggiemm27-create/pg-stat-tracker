@@ -1339,6 +1339,25 @@ function gameScoreOf(g) {
 const f1 = (v) => (v == null || isNaN(v) ? "—" : v.toFixed(1));
 
 // Game page additions: vs his season average, and advanced stats for this game.
+// Turnovers in one game, by kind, with forced / unforced and fast break.
+function turnoverCard(s, g) {
+  if (g.sb || (g.trk && g.trk.to === false)) return;
+  const tos = gamePlays(g.id).filter((p) => p.type === "to");
+  if (!tos.length) return;
+  const by = {};
+  tos.forEach((p) => { const k = (p.f && p.f.kind) || "Other"; (by[k] = by[k] || { n: 0, forced: 0, fb: 0 }); by[k].n++; if (p.f && p.f.forced) by[k].forced++; if (p.f && p.f.fb) by[k].fb++; });
+  const forced = tos.filter((p) => p.f && p.f.forced).length, fb = tos.filter((p) => p.f && p.f.fb).length, max = Math.max(...Object.values(by).map((x) => x.n));
+  const list = Object.entries(by).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).map(([k, x]) =>
+    `<div class="ss-row"><div>${esc(k)}${x.forced ? `<small>${x.forced === x.n ? "all forced" : `${x.forced} forced`}</small>` : ""}</div><div class="v">${x.n}</div><div class="ss-meter"><i style="width:${(100 * x.n) / max}%"></i></div></div>`).join("");
+  s.append(el("div", "pc-card", `<div class="hd">Turnovers</div><div class="bd" style="padding-top:4px">
+    <p class="to-sum"><b>${tos.length}</b> turnover${tos.length === 1 ? "" : "s"} · ${forced} forced, ${tos.length - forced} unforced${fb ? ` · ${fb} on fast breaks` : ""}</p>${list}</div>`));
+}
+function potAst(g) {
+  if (g.sb || (g.trk && g.trk.ast === false)) return null;
+  const a = gamePlays(g.id).filter((p) => p.type === "ast" && !(p.f && p.f.hk));
+  const made = a.filter((p) => p.f && p.f.res > 0).length;
+  return { n: a.length, made, miss: a.length - made };
+}
 function gameExtras(s, g) {
   const b = gameStats(g), games = countedGames(), box = games.map((x) => gameStats(x));
   const avgK = (k) => { const h = box.filter((x) => x[k] != null); return h.length ? h.reduce((n, x) => n + x[k], 0) / h.length : null; };
@@ -1346,13 +1365,20 @@ function gameExtras(s, g) {
   const arrow = (d, up) => (d == null || Math.abs(d) < 0.05 ? `<td class="eq2">—</td>` : `<td class="${(up ? d > 0 : d < 0) ? "up" : "dn"}">${d > 0 ? "▲" : "▼"} ${Math.abs(d).toFixed(1)}</td>`);
   const rows = [["Points", "pts", true], ["Assists", "ast", true], ["Rebounds", "reb", true], ["Steals", "stl", true], ["Turnovers", "to", false]]
     .filter(([, k]) => b[k] != null).map(([l, k, up]) => { const a = avgK(k); return `<tr><td>${l}</td><td class="n">${b[k]}</td><td>${f1(a)}</td>${arrow(a == null ? null : b[k] - a, up)}</tr>`; });
+  const pa = potAst(g);
+  if (pa) {
+    const all = games.map(potAst).filter(Boolean), sa = all.length ? all.reduce((n, x) => n + x.n, 0) / all.length : null;
+    rows.splice(2, 0, `<tr><td>Potential assists</td><td class="n">${pa.n}</td><td>${f1(sa)}</td>${arrow(sa == null ? null : pa.n - sa, true)}</tr>`);
+  }
   if (b.fga) { const gp = (100 * b.fgm) / b.fga, sp = sumK("fga") ? (100 * sumK("fgm")) / sumK("fga") : null; rows.push(`<tr><td>FG%</td><td class="n">${gp.toFixed(1)}</td><td>${f1(sp)}</td>${arrow(sp == null ? null : gp - sp, true)}</tr>`); }
   if (rows.length) s.append(el("div", "pc-card", `<div class="hd">Vs his season average</div><div class="bd"><table class="pc-form"><thead><tr><th></th><th>This game</th><th>Season</th><th>Diff</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`));
+  turnoverCard(s, g);
   if (b.fga == null || b.fta == null) return;
   const gs = gameScoreOf(g), den = b.fga + 0.44 * b.fta + (b.ast ?? 0) + (b.to ?? 0), tsa = b.fga + 0.44 * b.fta;
   const r = (l, v, n) => `<div class="ss-row"><div>${l}<small>${n}</small></div><div class="v">${v}</div></div>`;
   s.append(el("div", "pc-card", `<div class="hd">Advanced</div><div class="bd" style="padding-top:4px">` +
     r("Game Score", f1(gs), "One number for his whole game. 10 = solid, 15+ = great") +
+    (pa ? r("Potential Assists", pa.n, `${pa.made} assist${pa.made === 1 ? "" : "s"} + ${pa.miss} teammate missed`) : "") +
     (prfOK(g) ? r("Points Responsible For", b.pts + assistPts(g.id), `${b.pts} his points + ${assistPts(g.id)} off his assists`) : "") +
     r("True Shooting %", tsa ? ((100 * b.pts) / (2 * tsa)).toFixed(1) + "%" : "—", "Scoring efficiency with 3s and free throws") +
     r("Effective FG %", b.fga ? ((100 * (b.fgm + 0.5 * b.tpm)) / b.fga).toFixed(1) + "%" : "—", "FG% with extra credit for 3s") +
@@ -1438,6 +1464,14 @@ function pcOverview(c) {
     H += pcCard("Points Responsible For", "per game", `<div class="pc-prf"><div class="pc-big">${(pp + ap).toFixed(1)}</div>
       <div class="eq"><b>${pp.toFixed(1)}</b> his points<br>+ <b>${ap.toFixed(1)}</b> scored off his assists</div>
       <div class="hi">Season high: ${best.b.pts + best.a} · ${fmtShort(best.g.date)} ${esc(best.g.opp)} (${best.b.pts} pts, ${best.b.ast} ast).${pr.length < games.length ? " Scorebook games are left out because they don't say what his assists led to." : ""}</div></div>`);
+  }
+  // Potential assists: his passes that led to a shot (assists + teammate missed).
+  const paG = games.map(potAst).filter(Boolean);
+  if (paG.length && paG.some((x) => x.n)) {
+    const n = paG.length, t = paG.reduce((a, x) => a + x.n, 0), m = paG.reduce((a, x) => a + x.made, 0);
+    H += pcCard("Potential Assists", "per game", `<div class="pc-prf"><div class="pc-big">${(t / n).toFixed(1)}</div>
+      <div class="eq"><b>${(m / n).toFixed(1)}</b> assists<br>+ <b>${((t - m) / n).toFixed(1)}</b> teammate missed</div>
+      <div class="hi">${t ? `${Math.round((100 * m) / t)}% of his passes that led to a shot were scored (${m} of ${t}).` : ""}</div></div>`);
   }
   // Form: last 5 vs season.
   if (games.length > 5) {
@@ -1738,7 +1772,7 @@ async function drawShareCard(gm = null) {
   const pr = games.filter(prfOK), prf = pr.length ? (pr.reduce((n, g) => n + gameStats(g).pts + assistPts(g.id), 0) / pr.length).toFixed(1) : "—";
   const gb = gm ? gameStats(gm) : null, dv = (v) => (v == null ? "—" : String(v));
   try { await document.fonts.ready; } catch {}
-  const Wd = 1000, Ht = gm ? 1600 : 1400, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
+  const Wd = 1000, Ht = gm ? 1650 : 1450, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
   const x = c.getContext("2d"), gold = "#f2b705", navy = "#0b2a5b", D = '"Barlow Condensed","Arial Narrow",Arial,sans-serif', B = '"Source Sans 3",Arial,sans-serif';
   const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
   x.fillStyle = gold; rr(0, 0, Wd, Ht, 56); x.fill();
@@ -1785,17 +1819,21 @@ async function drawShareCard(gm = null) {
   x.fillText(nm, Wd / 2, 1108 + sh);
   x.font = `700 38px ${B}`; x.fillText([`#${p.number || "—"}`, (p.position || "Point Guard").toUpperCase(), p.grade && p.grade.toUpperCase()].filter(Boolean).join(" · "), Wd / 2, 1162 + sh);
   // stat row
+  // Potential assists, under the AST / APG number.
+  const paOne = gm ? potAst(gm) : null, paAll = gm ? [] : countedGames().map(potAst).filter(Boolean);
+  const potLine = gm ? (paOne ? `${paOne.n} POTENTIAL` : "") : (paAll.length ? `${(paAll.reduce((a, q) => a + q.n, 0) / paAll.length).toFixed(1)} POTENTIAL` : "");
   const row = gm ? [["PTS", dv(gb.pts)], ["AST", dv(gb.ast)], ["REB", dv(gb.reb)], ["STL", dv(gb.stl)]]
     : [["PPG", avgK("pts")], ["APG", avgK("ast")], ["RPG", avgK("reb")], ["PRF", prf]];
   row.forEach(([l, v], i) => {
     const cx = 64 + ((Wd - 128) / 4) * (i + 0.5);
     x.fillStyle = "#ffffff"; x.font = `800 88px ${D}`; x.fillText(v, cx, 1290 + sh);
     x.fillStyle = "#a9bbdb"; x.font = `700 30px ${B}`; x.fillText(l, cx, 1336 + sh);
+    if (i === 1 && potLine) { x.fillStyle = gold; x.font = `700 28px ${B}`; x.fillText(potLine, cx, 1380 + sh); }
   });
   if (gm) { // shooting line
     const pr2 = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`);
     x.fillStyle = gold; x.font = `700 40px ${B}`;
-    x.fillText(`FG ${pr2(gb.fgm, gb.fga)}  ·  3PT ${pr2(gb.tpm, gb.tpa)}  ·  FT ${pr2(gb.ftm, gb.fta)}`, Wd / 2, 1530);
+    x.fillText(`FG ${pr2(gb.fgm, gb.fga)}  ·  3PT ${pr2(gb.tpm, gb.tpa)}  ·  FT ${pr2(gb.ftm, gb.fta)}`, Wd / 2, 1580);
   }
   x.restore();
   return c;
