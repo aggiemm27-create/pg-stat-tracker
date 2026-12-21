@@ -1397,19 +1397,6 @@ function gameScoreOf(g) {
 const f1 = (v) => (v == null || isNaN(v) ? "—" : v.toFixed(1));
 
 // Game page additions: vs his season average, and advanced stats for this game.
-// Turnovers in one game, by kind, with forced / unforced and fast break.
-function turnoverCard(s, g) {
-  if (g.sb || (g.trk && g.trk.to === false)) return;
-  const tos = gamePlays(g.id).filter((p) => p.type === "to");
-  if (!tos.length) return;
-  const by = {};
-  tos.forEach((p) => { const k = (p.f && p.f.kind) || "Other"; (by[k] = by[k] || { n: 0, forced: 0, fb: 0 }); by[k].n++; if (p.f && p.f.forced) by[k].forced++; if (p.f && p.f.fb) by[k].fb++; });
-  const forced = tos.filter((p) => p.f && p.f.forced).length, fb = tos.filter((p) => p.f && p.f.fb).length, max = Math.max(...Object.values(by).map((x) => x.n));
-  const list = Object.entries(by).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).map(([k, x]) =>
-    `<div class="ss-row"><div>${esc(k)}${x.forced ? `<small>${x.forced === x.n ? "all forced" : `${x.forced} forced`}</small>` : ""}</div><div class="v">${x.n}</div><div class="ss-meter"><i style="width:${(100 * x.n) / max}%"></i></div></div>`).join("");
-  s.append(el("div", "pc-card", `<div class="hd">Turnovers</div><div class="bd" style="padding-top:4px">
-    <p class="to-sum"><b>${tos.length}</b> turnover${tos.length === 1 ? "" : "s"} · ${forced} forced, ${tos.length - forced} unforced${fb ? ` · ${fb} on fast breaks` : ""}</p>${list}</div>`));
-}
 function potAst(g) {
   if (g.sb || (g.trk && g.trk.ast === false)) return null;
   const a = gamePlays(g.id).filter((p) => p.type === "ast" && !(p.f && p.f.hk));
@@ -1434,7 +1421,6 @@ function gameExtras(s, g) {
     wireBd(vs, [g], `${g.opp} · ${fmtShort(g.date)}`);
     s.append(vs);
   }
-  turnoverCard(s, g);
   if (b.fga == null || b.fta == null) return;
   const gs = gameScoreOf(g), den = b.fga + 0.44 * b.fta + (b.ast ?? 0) + (b.to ?? 0), tsa = b.fga + 0.44 * b.fta;
   const r = (l, v, n) => `<div class="ss-row"><div>${l}<small>${n}</small></div><div class="v">${v}</div></div>`;
