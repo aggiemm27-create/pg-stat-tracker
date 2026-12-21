@@ -1797,7 +1797,7 @@ async function drawShareCard(gm = null, opts = {}) {
   const pr = games.filter(prfOK), prf = pr.length ? (pr.reduce((n, g) => n + gameStats(g).pts + assistPts(g.id), 0) / pr.length).toFixed(1) : "—";
   const gb = gm ? gameStats(gm) : null, dv = (v) => (v == null ? "—" : String(v));
   try { await document.fonts.ready; } catch {}
-  const Wd = 1000, Ht = gm ? 1650 : 1450, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
+  const Wd = 1000, Ht = gm ? 1600 : 1400, c = document.createElement("canvas"); c.width = Wd; c.height = Ht;
   const x = c.getContext("2d"), gold = "#f2b705", navy = "#0b2a5b", D = '"Barlow Condensed","Arial Narrow",Arial,sans-serif', B = '"Source Sans 3",Arial,sans-serif';
   const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
   x.fillStyle = gold; rr(0, 0, Wd, Ht, 56); x.fill();
@@ -1844,21 +1844,17 @@ async function drawShareCard(gm = null, opts = {}) {
   x.fillText(nm, Wd / 2, 1108 + sh);
   x.font = `700 38px ${B}`; x.fillText([`#${p.number || "—"}`, (p.position || "Point Guard").toUpperCase(), p.grade && p.grade.toUpperCase()].filter(Boolean).join(" · "), Wd / 2, 1162 + sh);
   // stat row
-  // Potential assists, under the AST / APG number.
-  const paOne = gm ? potAst(gm) : null, paAll = gm ? [] : countedGames().map(potAst).filter(Boolean);
-  const potLine = gm ? (paOne ? `${paOne.n} POTENTIAL` : "") : (paAll.length ? `${(paAll.reduce((a, q) => a + q.n, 0) / paAll.length).toFixed(1)} POTENTIAL` : "");
   const row = gm ? [["PTS", dv(gb.pts)], ["AST", dv(gb.ast)], ["REB", dv(gb.reb)], ["STL", dv(gb.stl)]]
     : [["PPG", avgK("pts")], ["APG", avgK("ast")], ["RPG", avgK("reb")], ["PRF", prf]];
   row.forEach(([l, v], i) => {
     const cx = 64 + ((Wd - 128) / 4) * (i + 0.5);
     x.fillStyle = "#ffffff"; x.font = `800 88px ${D}`; x.fillText(v, cx, 1290 + sh);
     x.fillStyle = "#a9bbdb"; x.font = `700 30px ${B}`; x.fillText(l, cx, 1336 + sh);
-    if (i === 1 && potLine) { x.fillStyle = gold; x.font = `700 28px ${B}`; x.fillText(potLine, cx, 1380 + sh); }
   });
   if (gm) { // shooting line
     const pr2 = (m, a) => (m == null || a == null ? "—" : `${m}-${a}`);
     x.fillStyle = gold; x.font = `700 40px ${B}`;
-    x.fillText(`FG ${pr2(gb.fgm, gb.fga)}  ·  3PT ${pr2(gb.tpm, gb.tpa)}  ·  FT ${pr2(gb.ftm, gb.fta)}`, Wd / 2, 1580);
+    x.fillText(`FG ${pr2(gb.fgm, gb.fga)}  ·  3PT ${pr2(gb.tpm, gb.tpa)}  ·  FT ${pr2(gb.ftm, gb.fta)}`, Wd / 2, 1530);
   }
   x.restore();
   return c;
