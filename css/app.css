@@ -391,3 +391,9 @@ canvas.chart{cursor:default}
 .st-meter.warn .st-bar i{background:var(--hot)}
 .st-rows{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
 .st-rows div{display:flex;justify-content:space-between;padding:8px 2px;border-bottom:1px solid var(--line)}
+.gal-add{width:100%;margin-bottom:12px}
+.gal-plus{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:none;border:2px dashed var(--line);color:var(--muted);font-size:2rem;line-height:1}
+.gal-plus small{font-size:.75rem;font-weight:700}
+.gal-pick{display:flex;flex-direction:column;align-items:flex-start;text-align:left}
+.gal-pick small{color:var(--muted);font-weight:400;font-size:.82rem}
+.gal-pick:disabled{opacity:.5}

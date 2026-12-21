@@ -1597,22 +1597,32 @@ function gamePhotoSection(s, g, redraw) {
     s.append(grid);
   }
   if (VIEW_KEY) return;
-  const f = inp("file", "gp-file"); f.accept = "image/*"; f.multiple = true; f.hidden = true;
+  if (ids.length < MAX_GAME_PHOTOS) { const a = btn("ghost", ids.length ? "Add more photos" : "Add photos", () => pickGamePhotos(g, reopen)); a.classList.add("gp-add"); s.append(a); }
+  s.append(el("p", "help", ids.length ? "Tap a photo to see it big. ★ Use on card puts it on this game's share card." : "The starred photo goes on this game's share card. The season card keeps his cutout."));
+}
+
+// Add photos to a game (used by the game page and the Gallery). Opens the phone's photo picker; done(n) after saving.
+function pickGamePhotos(g, done) {
+  const ids = photoIds(g), room = MAX_GAME_PHOTOS - ids.length;
+  if (room <= 0) { toast(`This game already has ${MAX_GAME_PHOTOS} photos. Remove one first.`, false); return; }
+  const f = document.createElement("input"); f.type = "file"; f.accept = "image/*"; f.multiple = true; f.hidden = true; f.id = "gp-file";
+  document.body.append(f);
   f.onchange = async () => {
-    const files = [...(f.files || [])].slice(0, MAX_GAME_PHOTOS - ids.length); if (!files.length) return;
+    const files = [...(f.files || [])].slice(0, room); f.remove(); if (!files.length) return;
     try {
-      const added = [], sizes = {};
+      const added = [], photoSize = { ...(g.photoSize || {}) };
       for (const file of files) {
         const ph = await resizeGamePhoto(file), id = `${g.id}_${Date.now()}_${added.length}`;
-        put("gamePhotos", id, { photo: ph }); photoDocCache[id] = ph; added.push(id); sizes[id] = ph.length;
+        put("gamePhotos", id, { photo: ph }); photoDocCache[id] = ph; added.push(id); photoSize[id] = ph.length;
       }
-      const all = [...ids, ...added];
-      save(all, card || all[0], added.length > 1 ? `${added.length} photos added` : "Photo added", sizes);
+      const all = [...ids, ...added], card = cardPhotoId(g) || all[0];
+      saveGame({ ...g, photos: all, cardPhoto: card, photoSize, photoAt: card === cardPhotoId(g) && g.photoAt ? g.photoAt : Date.now() });
+      queueShare(); renderSpaceWarn();
+      toast(added.length > 1 ? `${added.length} photos added` : "Photo added", false);
+      if (done) done(added.length);
     } catch (e) { toast(e.message, false); }
   };
-  if (ids.length < MAX_GAME_PHOTOS) { const a = btn("ghost", ids.length ? "Add more photos" : "Add photos", () => f.click()); a.classList.add("gp-add"); s.append(a); }
-  s.append(f);
-  s.append(el("p", "help", ids.length ? "Tap a photo to see it big. ★ Use on card puts it on this game's share card." : "The starred photo goes on this game's share card. The season card keeps his cutout."));
+  f.click();
 }
 
 // ---- Big photo view, used anywhere photos appear. items: [{ src } or { load: async () => src, cap }].
@@ -1664,6 +1674,23 @@ function openPhotoViewer(items, start = 0, opts = {}) {
   paint();
 }
 
+// Gallery "+ Add photos": pick the game first (most recent first), then the photos.
+function pickGalleryGame() {
+  const games = S.games.filter((g) => g.status === "done").sort((a, b) => b.date.localeCompare(a.date));
+  openSheet("Add photos", "Which game are they from?", (s) => {
+    if (!games.length) { s.append(el("p", "help", "No games with saved stats yet. Photos are added to a game after it's played.")); return; }
+    const list = el("div", "mlist");
+    games.forEach((g) => {
+      const n = photoIds(g).length, full = n >= MAX_GAME_PHOTOS;
+      const b = btn("ghost", `${esc(oppShort(g))} · ${esc(fmtShort(g.date))}<small>${full ? `Full (${MAX_GAME_PHOTOS} of ${MAX_GAME_PHOTOS})` : n ? `${n} of ${MAX_GAME_PHOTOS} photos` : "No photos yet"}</small>`,
+        () => pickGamePhotos(g, () => openGallery()));
+      b.classList.add("gal-pick"); if (full) b.disabled = true;
+      list.append(b);
+    });
+    s.append(list);
+  }, { back: () => openGallery(), backLabel: "Photo Gallery" });
+}
+
 // ---- Photo Gallery: every game's photos, one row per game (in the order played). Tap a photo to see
 // it big; tap the game name to open the game page.
 let galBack = null;
@@ -1672,6 +1699,7 @@ function openGallery(back) {
   const games = S.games.filter((g) => photoIds(g).length && g.status === "done").sort((a, b) => a.date.localeCompare(b.date));
   const n = games.reduce((t, g) => t + photoIds(g).length, 0);
   openSheet("Photo Gallery", n ? `${n} photo${n === 1 ? "" : "s"} · ${games.length} game${games.length === 1 ? "" : "s"}` : "Photos by game", (s) => {
+    if (!VIEW_KEY) { const add = btn("save", "+ Add photos", () => pickGalleryGame()); add.classList.add("gal-add"); s.append(add); }
     if (!games.length) {
       s.append(el("p", "help", VIEW_KEY ? "No game photos yet." : "No photos yet. Open a game and use Add photos under Game photos. They'll show up here, organized by game."));
       return;
@@ -1688,6 +1716,11 @@ function openGallery(back) {
         t.onclick = () => openPhotoViewer(items, i);
         strip.append(t);
       });
+      if (!VIEW_KEY && ids.length < MAX_GAME_PHOTOS) {
+        const plus = el("button", "gal-th gal-plus", "+<small>Add</small>"); plus.type = "button"; plus.setAttribute("aria-label", `Add photos to ${oppShort(g)}`);
+        plus.onclick = () => pickGamePhotos(g, () => openGallery());
+        strip.append(plus);
+      }
       row.append(hd, strip); s.append(row);
     });
   }, galBack ? { back: galBack, backLabel: VIEW_KEY ? "Player Card" : "Home" } : { back: home, backLabel: "Home" });
