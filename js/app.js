@@ -10,6 +10,7 @@ import {
   fmtLong, fmtShort, timeLabel, to24, to12, todayStr,
 } from "./data.js";
 import { computeSeason } from "./season.js";
+import { breakdown } from "./breakdown.js";
 
 // This season's team level (shown on Home and Season Stats).
 const SEASON_LABEL = "2026–27 JV";
@@ -978,9 +979,15 @@ function openScore(gid, fromSched) {
   }, { back, backLabel: "Back" });
 }
 
-function boxEl(stats) {
+const BOX_BD = { PTS: "pts", FG: "fg", "3PT": "three", FT: "ft", AST: "ast", TO: "to", REB: "reb", STL: "stl", DEFL: "defl", PF: "pf" };
+// onTap(key): when given, each stat with a number opens its breakdown.
+function boxEl(stats, onTap = null) {
   const w = el("div", "box");
-  boxCells(stats).forEach(([k, v]) => w.append(el("div", "", `<b class="${v == null ? "blank" : ""}">${v == null ? "—" : v}</b><span>${k}</span>`)));
+  boxCells(stats).forEach(([k, v]) => {
+    const c = el("div", "", `<b class="${v == null ? "blank" : ""}">${v == null ? "—" : v}</b><span>${k}</span>`);
+    if (onTap && v != null && BOX_BD[k]) { c.classList.add("bd-tap"); c.setAttribute("role", "button"); c.onclick = () => onTap(BOX_BD[k]); }
+    w.append(c);
+  });
   return w;
 }
 
@@ -1142,6 +1149,47 @@ function shotChart(s, g) {
   paint();
 }
 
+// ---------------------------------------------------------------------------
+// Stat breakdown panel (Dec 21, 2026): tap a main stat (Turnovers, Points, FG...) on a
+// game page, Season Stats or the Player Card and this slides up over the screen with
+// what it's made of (Bad Pass, 8 Seconds...) and a quarter-by-quarter split.
+// Math in js/breakdown.js. Swipe down, tap outside or tap ✕ to close.
+// ---------------------------------------------------------------------------
+function wireBd(root, games, scope) {
+  if (!root) return;
+  root.querySelectorAll("[data-bd]").forEach((x) => (x.onclick = (e) => { e.stopPropagation(); openStatPanel(x.dataset.bd, games, scope); }));
+}
+function openStatPanel(key, games, scope) {
+  const B = breakdown(key, games, statPlays, gameStats);
+  const season = scope === "Season";
+  const sub = season ? `Season totals · ${B.games} tracked game${B.games === 1 ? "" : "s"}` : scope;
+  const rowH = (r) => `<div class="ss-row"><div>${esc(r.label)}${r.note ? `<small>${esc(r.note)}</small>` : ""}</div><div class="v">${r.value}${r.em ? `<em>${r.em}</em>` : ""}</div>${r.bar != null ? `<div class="ss-meter${r.em ? "" : " g"}"><i style="width:${Math.min(100, r.bar)}%"></i></div>` : ""}</div>`;
+  const Q = B.quarters;
+  const qH = `<section class="bdp-sec"><h4>By quarter</h4><table class="pc-form bdp-q"><thead><tr>${Q.cols.map((c) => `<th>${c}</th>`).join("")}</tr></thead>
+    <tbody><tr>${Q.vals.map((v) => `<td class="n">${v}</td>`).join("")}</tr>${Q.pcts ? `<tr class="p">${Q.pcts.map((v) => `<td>${v}</td>`).join("")}</tr>` : ""}</tbody></table></section>`;
+  const body = B.games
+    ? B.sections.filter((x) => x.rows.length).map((x) => `<section class="bdp-sec"><h4>${esc(x.title)}</h4>${x.rows.map(rowH).join("")}${x.note ? `<p class="ss-note">${esc(x.note)}</p>` : ""}</section>`).join("") + qH
+    : `<p class="help">No details for this stat yet.</p>`;
+  const ov = el("div", "bdp", `<div class="bdp-back"></div><div class="bdp-panel" role="dialog" aria-modal="true" aria-label="${esc(B.title)} breakdown">
+    <div class="bdp-top"><i class="bdp-grab"></i><div class="bdp-hd"><div><h3>${esc(B.title)}</h3><p>${esc(sub)}</p></div>
+      <div class="bdp-tot"><b>${B.total}</b>${B.totalNote ? `<small>${B.totalNote}</small>` : ""}</div>
+      <button type="button" class="bdp-x" aria-label="Close">✕</button></div></div>
+    <div class="bdp-body">${body}${B.notes.map((n) => `<p class="ss-note">${esc(n)}</p>`).join("")}</div></div>`);
+  document.body.append(ov);
+  const panel = ov.querySelector(".bdp-panel"), scroller = ov.querySelector(".bdp-body");
+  requestAnimationFrame(() => ov.classList.add("in"));
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const close = () => { document.removeEventListener("keydown", onKey); ov.classList.remove("in"); panel.style.transform = ""; setTimeout(() => ov.remove(), 220); };
+  document.addEventListener("keydown", onKey);
+  ov.querySelector(".bdp-back").onclick = close;
+  ov.querySelector(".bdp-x").onclick = close;
+  // Swipe down to close (from the top bar, or from the body when it's scrolled to the top).
+  let y0 = null, dy = 0;
+  panel.addEventListener("touchstart", (e) => { y0 = (e.target.closest(".bdp-top") || scroller.scrollTop <= 0) ? e.touches[0].clientY : null; dy = 0; panel.style.transition = "none"; }, { passive: true });
+  panel.addEventListener("touchmove", (e) => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 0) panel.style.transform = `translateY(${dy}px)`; }, { passive: true });
+  panel.addEventListener("touchend", () => { panel.style.transition = ""; if (y0 != null && dy > 90) close(); else panel.style.transform = ""; y0 = null; });
+}
+
 const gpTab = {}; // gameId -> "stats" | "recap"
 function openGame(gid, fromSched = false) {
   const g = S.games.find((x) => x.id === gid); if (!g) { openGames(); return; }
@@ -1153,7 +1201,7 @@ function openGame(gid, fromSched = false) {
     s.append(sw);
     if (tab === "recap") { recapView(s, g, () => openGame(gid, fromSched)); return; }
     s.append(el("div", "statusline", `<span class="pill ${g.partial ? "part" : "ok"}">${g.partial ? "⚠ Partial Stats" : "Complete"}</span>${g.sb ? " Entered from a scorebook" : ""}`));
-    s.append(boxEl(gameStats(g)));
+    s.append(boxEl(gameStats(g), g.sb ? null : (k) => openStatPanel(k, [g], `${g.opp} · ${fmtShort(g.date)}`)));
     if (g.trk) {
       const nt = CATS.filter((c) => g.trk[c[0]] === false).map((c) => c[1]);
       if (nt.length) s.append(el("p", "help", "Not tracked: " + nt.join(", ") + ". These are left out of his averages."));
@@ -1374,14 +1422,18 @@ function gameExtras(s, g) {
   const sumK = (k) => box.reduce((n, x) => n + (x[k] ?? 0), 0);
   const arrow = (d, up) => (d == null || Math.abs(d) < 0.05 ? `<td class="eq2">—</td>` : `<td class="${(up ? d > 0 : d < 0) ? "up" : "dn"}">${d > 0 ? "▲" : "▼"} ${Math.abs(d).toFixed(1)}</td>`);
   const rows = [["Points", "pts", true], ["Assists", "ast", true], ["Rebounds", "reb", true], ["Steals", "stl", true], ["Turnovers", "to", false]]
-    .filter(([, k]) => b[k] != null).map(([l, k, up]) => { const a = avgK(k); return `<tr><td>${l}</td><td class="n">${b[k]}</td><td>${f1(a)}</td>${arrow(a == null ? null : b[k] - a, up)}</tr>`; });
+    .filter(([, k]) => b[k] != null).map(([l, k, up]) => { const a = avgK(k); return `<tr data-bd="${k}"><td>${l}</td><td class="n">${b[k]}</td><td>${f1(a)}</td>${arrow(a == null ? null : b[k] - a, up)}</tr>`; });
   const pa = potAst(g);
   if (pa) {
     const all = games.map(potAst).filter(Boolean), sa = all.length ? all.reduce((n, x) => n + x.n, 0) / all.length : null;
-    rows.splice(2, 0, `<tr><td>Potential assists</td><td class="n">${pa.n}</td><td>${f1(sa)}</td>${arrow(sa == null ? null : pa.n - sa, true)}</tr>`);
+    rows.splice(2, 0, `<tr data-bd="ast"><td>Potential assists</td><td class="n">${pa.n}</td><td>${f1(sa)}</td>${arrow(sa == null ? null : pa.n - sa, true)}</tr>`);
   }
-  if (b.fga) { const gp = (100 * b.fgm) / b.fga, sp = sumK("fga") ? (100 * sumK("fgm")) / sumK("fga") : null; rows.push(`<tr><td>FG%</td><td class="n">${gp.toFixed(1)}</td><td>${f1(sp)}</td>${arrow(sp == null ? null : gp - sp, true)}</tr>`); }
-  if (rows.length) s.append(el("div", "pc-card", `<div class="hd">Vs his season average</div><div class="bd"><table class="pc-form"><thead><tr><th></th><th>This game</th><th>Season</th><th>Diff</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`));
+  if (b.fga) { const gp = (100 * b.fgm) / b.fga, sp = sumK("fga") ? (100 * sumK("fgm")) / sumK("fga") : null; rows.push(`<tr data-bd="fg"><td>FG%</td><td class="n">${gp.toFixed(1)}</td><td>${f1(sp)}</td>${arrow(sp == null ? null : gp - sp, true)}</tr>`); }
+  if (rows.length) {
+    const vs = el("div", "pc-card", `<div class="hd">Vs his season average</div><div class="bd"><table class="pc-form"><thead><tr><th></th><th>This game</th><th>Season</th><th>Diff</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`);
+    wireBd(vs, [g], `${g.opp} · ${fmtShort(g.date)}`);
+    s.append(vs);
+  }
   turnoverCard(s, g);
   if (b.fga == null || b.fta == null) return;
   const gs = gameScoreOf(g), den = b.fga + 0.44 * b.fta + (b.ast ?? 0) + (b.to ?? 0), tsa = b.fga + 0.44 * b.fta;
@@ -1461,10 +1513,10 @@ function pcOverview(c) {
   const fgHi = fg.length ? Math.max(...fg.map((x) => x.b.fgm / x.b.fga)) : null;
   let H = "";
   if (games.length) H += pcCard(`${SEASON_LABEL} Season Stats`, `${games.length} game${games.length === 1 ? "" : "s"}`, `<div class="pc-strip">
-    <div><span>PTS</span><b>${f1(avgK("pts"))}</b><small>High: ${hiK("pts") ?? "—"}</small></div>
-    <div><span>REB</span><b>${f1(avgK("reb"))}</b><small>High: ${hiK("reb") ?? "—"}</small></div>
-    <div><span>AST</span><b>${f1(avgK("ast"))}</b><small>High: ${hiK("ast") ?? "—"}</small></div>
-    <div><span>FG%</span><b>${fga ? ((100 * fgm) / fga).toFixed(1) : "—"}</b><small>High: ${fgHi != null ? Math.round(100 * fgHi) + "%" : "—"}</small></div></div>`, "");
+    <div class="bd-tap" data-bd="pts" role="button"><span>PTS</span><b>${f1(avgK("pts"))}</b><small>High: ${hiK("pts") ?? "—"}</small></div>
+    <div class="bd-tap" data-bd="reb" role="button"><span>REB</span><b>${f1(avgK("reb"))}</b><small>High: ${hiK("reb") ?? "—"}</small></div>
+    <div class="bd-tap" data-bd="ast" role="button"><span>AST</span><b>${f1(avgK("ast"))}</b><small>High: ${hiK("ast") ?? "—"}</small></div>
+    <div class="bd-tap" data-bd="fg" role="button"><span>FG%</span><b>${fga ? ((100 * fgm) / fga).toFixed(1) : "—"}</b><small>High: ${fgHi != null ? Math.round(100 * fgHi) + "%" : "—"}</small></div></div>`, "");
   // Player Breakdown card (not on the son's card).
   if (!VIEW_KEY) {
     const bd = latestBreakdown();
@@ -1524,6 +1576,7 @@ function pcOverview(c) {
       ${box.slice(0, 3).map((x) => { const gs = gameScoreOf(x.g), b = x.b; return `<tr data-g="${esc(x.g.id)}"><td>${fmtShort(x.g.date)}<span class="op">${esc(x.g.opp)}</span></td><td class="gs">${f1(gs)}</td><td class="b">${b.pts ?? "—"}</td><td>${b.ast ?? "—"}</td><td>${b.reb ?? "—"}</td><td>${b.fga != null ? `${b.fgm}-${b.fga}` : "—"}</td></tr>`; }).join("")}
       </tbody></table></div><button type="button" class="pc-link">Full game log →</button>`, "");
   const w = el("div", "pc-stack", H); c.append(w);
+  wireBd(w.querySelector(".pc-strip"), games, "Season");
   const mini = w.querySelector(".pc-mini"), shotCard = w.querySelector(".pc-shotcard");
   if (mini) {
     const shots = S.plays.filter((p) => p.type === "shot" && ids.has(p.gameId));
@@ -2338,7 +2391,7 @@ function seasonStatsInto(s, rerender) {
   const avg = (c) => (!c || !c.g ? "—" : pg ? (c.t / c.g).toFixed(1) : String(c.t));
   const P = (m, a) => (a ? Math.round((100 * m) / a) : null);
   const pctS = (x) => (x.a ? `${P(x.m, x.a)}%` : "—");
-  const row = (label, v, o = {}) => `<div class="ss-row"><div>${label}${o.note ? `<small>${o.note}</small>` : ""}</div><div class="v">${v}${o.em ? `<em>${o.em}</em>` : ""}</div>${o.bar != null ? `<div class="ss-meter${o.gold ? " g" : ""}"><i style="width:${Math.max(0, Math.min(100, o.bar))}%"></i></div>` : ""}</div>`;
+  const row = (label, v, o = {}) => `<div class="ss-row${o.bd ? " bd-tap" : ""}"${o.bd ? ` data-bd="${o.bd}" role="button"` : ""}><div>${label}${o.note ? `<small>${o.note}</small>` : ""}</div><div class="v">${v}${o.em ? `<em>${o.em}</em>` : ""}</div>${o.bar != null ? `<div class="ss-meter${o.gold ? " g" : ""}"><i style="width:${Math.max(0, Math.min(100, o.bar))}%"></i></div>` : ""}</div>`;
   // Each section: tappable header with a one-line summary; the note (e.g. "per game") opens the body.
   // Each section: tappable header with a one-line summary (SUM below); its note (e.g. "per game") shows inside.
   let SUM = {};
@@ -2353,8 +2406,10 @@ function seasonStatsInto(s, rerender) {
     const seg = el("div", "seg");
     [["pg", "Per game"], ["tot", "Season totals"]].forEach(([m, l]) => { const b = btn("", l, () => { ssMode = m; rerender(); }); b.setAttribute("aria-pressed", m === ssMode); seg.append(b); });
     s.append(seg);
-    s.append(el("div", "ss-hero", [["PTS", "PPG", X.C.pts], ["AST", "APG", X.C.ast], ["REB", "RPG", X.C.reb], ["STL", "SPG", X.C.stl]]
-      .map(([t, p, c]) => `<div><b>${avg(c)}</b><span>${pg ? p : t}</span></div>`).join("")));
+    const hero = el("div", "ss-hero", [["PTS", "PPG", X.C.pts, "pts"], ["AST", "APG", X.C.ast, "ast"], ["REB", "RPG", X.C.reb, "reb"], ["STL", "SPG", X.C.stl, "stl"]]
+      .map(([t, p, c, k]) => `<div class="bd-tap" data-bd="${k}" role="button"><b>${avg(c)}</b><span>${pg ? p : t}</span></div>`).join(""));
+    wireBd(hero, games, "Season");
+    s.append(hero);
     const pc = (x) => (x.a ? Math.round((100 * x.m) / x.a) + "%" : "—");
     SUM = {
       Efficiency: X.eff ? `TS ${X.eff.ts != null ? X.eff.ts.toFixed(1) + "%" : "—"} · Game Score ${X.eff.gs != null ? X.eff.gs.toFixed(1) : "—"}` : "",
@@ -2380,7 +2435,7 @@ function seasonStatsInto(s, rerender) {
       row("Free Throw Rate", E.ftr != null ? E.ftr.toFixed(2) : "—", { note: "Free throw attempts per shot. Higher = attacking the rim more" })));
     const Sh = X.shoot;
     H.push(card("Shooting", gl(Sh.games),
-      mrow("Field goals", Sh.fg) + mrow("3-pointers", Sh.three) + mrow("Free throws", Sh.ft) +
+      mrow("Field goals", Sh.fg, { bd: "fg" }) + mrow("3-pointers", Sh.three, { bd: "three" }) + mrow("Free throws", Sh.ft, { bd: "ft" }) +
       row("And-1s", Sh.and1) + row("Air balls", Sh.air) +
       row("Self-created makes", pctS(Sh.self), { note: `${Sh.self.m} of ${Sh.self.a} made shots were unassisted`, bar: Sh.self.a ? P(Sh.self.m, Sh.self.a) : 0 })));
     H.push(card("Shot types", "makes / attempts", X.types.map(([l, x]) => mrow(l, x, { gold: true })).join("") +
@@ -2390,7 +2445,7 @@ function seasonStatsInto(s, rerender) {
       `<p class="ss-note">Points per shot: 1.00+ is a good shot for him.</p>`));
     const Pl = X.play;
     H.push(card("Playmaking", unit,
-      row("Assists", avg(Pl.ast)) +
+      row("Assists", avg(Pl.ast), { bd: "ast" }) +
       row("Assist-to-turnover", Pl.ato != null ? Pl.ato.toFixed(1) : "—", { note: `From the ${gl(Pl.atoGames)} where both were tracked` }) +
       row("Points created by assists", avg(Pl.created), { note: `Teammates scored ${Pl.twos} two${Pl.twos === 1 ? "" : "s"} and ${Pl.threes} three${Pl.threes === 1 ? "" : "s"} off his passes` }) +
       row("Hockey assists", avg(Pl.hockey), { note: "The pass before the assist" }) +
@@ -2403,19 +2458,19 @@ function seasonStatsInto(s, rerender) {
       split("Shooting", ms(F.shoot[0]), ms(F.shoot[1])) + split("Assists", F.ast[0], F.ast[1]) +
       split("Turnovers", F.to[0], F.to[1]) + split("Fouls drawn", F.fd[0], F.fd[1])));
     const TO = X.tos;
-    H.push(card("Turnovers", unit, row("Turnovers", avg(TO.all)) +
+    H.push(card("Turnovers", unit, row("Turnovers", avg(TO.all), { bd: "to" }) +
       `<div class="ss-duo"><div><b>${TO.forced}</b><span>Forced</span></div><div class="bad"><b>${TO.unforced}</b><span>Unforced</span></div></div>` +
       TO.types.map(([k, n]) => row(esc(k), n, { bar: TO.n ? Math.round((100 * n) / TO.n) : 0 })).join("")));
     const Fo = X.fouls;
     H.push(card("Fouls", unit,
-      row("Fouls drawn", avg(Fo.fd), { note: `${Fo.dribble} off the dribble · ${Fo.ball} off the ball` }) +
-      row("Fouls committed", avg(Fo.pf), { note: Fo.off ? `Includes ${Fo.off} offensive foul${Fo.off === 1 ? "" : "s"}` : "" }) +
+      row("Fouls drawn", avg(Fo.fd), { note: `${Fo.dribble} off the dribble · ${Fo.ball} off the ball`, bd: "fd" }) +
+      row("Fouls committed", avg(Fo.pf), { note: Fo.off ? `Includes ${Fo.off} offensive foul${Fo.off === 1 ? "" : "s"}` : "", bd: "pf" }) +
       `<div class="ss-tri"><div class="good"><b>${Fo.smart}</b><span>Smart</span></div><div><b>${Fo.neither}</b><span>Neither</span></div><div class="bad" style="color:var(--miss)"><b style="color:var(--miss)">${Fo.notSmart}</b><span>Not smart</span></div></div>` +
       `<div class="ss-duo"><div><b>${Fo.shooting}</b><span>Shooting fouls</span></div><div><b>${Fo.floor}</b><span>Floor fouls</span></div></div>`));
     const Df = X.def;
     H.push(card("Defense", unit,
-      row("Steals", avg(Df.stl)) + row("Deflections", avg(Df.defl)) + row("Charges taken", avg(Df.chg)) +
-      row("Rebounds", avg(Df.reb), { note: `${Df.orb} offensive · ${Df.drb} defensive (season)` }) +
+      row("Steals", avg(Df.stl), { bd: "stl" }) + row("Deflections", avg(Df.defl), { bd: "defl" }) + row("Charges taken", avg(Df.chg), { bd: "chg" }) +
+      row("Rebounds", avg(Df.reb), { note: `${Df.orb} offensive · ${Df.drb} defensive (season)`, bd: "reb" }) +
       `<div class="ss-row"><div>Shots he defended<small>How often he stopped the shot</small></div><div class="v"></div></div>` +
       `<div class="ss-tri">${Df.opp.map(([l, x]) => `<div class="good"><b>${x.a ? P(x.m, x.a) + "%" : "—"}</b><span>${l}</span><small>${x.m} of ${x.a}</small></div>`).join("")}</div>`));
     H.push(card("Defensive impact", unit,
@@ -2435,6 +2490,7 @@ function seasonStatsInto(s, rerender) {
     const wrap = el("div", "", H.join("")); wrap.style.cssText = "display:flex;flex-direction:column;gap:12px";
     s.append(colAllBar(wrap), wrap);
     wireCols(wrap);
+    wireBd(wrap, games, "Season");
     wrap.querySelectorAll("tr[data-g]").forEach((r) => (r.onclick = rerender === openSeasonStats ? () => openGame(r.dataset.g, "season") : leaveCard(() => openGame(r.dataset.g, "card"))));
     s.append(el("p", "ss-ex", `Each average uses only the games where that stat was tracked.${X.nSb ? ` ${X.nSb} game${X.nSb === 1 ? " was" : "s were"} entered from a scorebook, so ${X.nSb === 1 ? "it counts" : "they count"} only toward the stats written down.` : ""}${X.shoot.fouledMiss ? ` Fouled misses aren't counted as attempts.` : ""}`));
   }
