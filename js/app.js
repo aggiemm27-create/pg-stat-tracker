@@ -1791,6 +1791,8 @@ function openGallery(back) {
 // ---- Share card: a trading-card image (drawn on a canvas) sent through the phone's share sheet.
 function loadImg(src) { return new Promise((ok) => { if (!src) return ok(null); const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }); }
 // gm: a game for a one-game card (opponent, date, final score, his line); null = season card.
+// Which photo the still share card uses when there are two (Smiling / Serious). Remembered on this phone.
+const sharePhotoPick = () => { try { return localStorage.getItem("pgSharePhoto") || "smiling"; } catch { return "smiling"; } };
 async function drawShareCard(gm = null, opts = {}) {
   const p = S.profile || {}, games = countedGames(), box = games.map((g) => gameStats(g));
   const avgK = (k) => { const h = box.filter((b) => b[k] != null); return h.length ? (h.reduce((n, b) => n + b[k], 0) / h.length).toFixed(1) : "—"; };
@@ -1820,7 +1822,8 @@ async function drawShareCard(gm = null, opts = {}) {
   }
   // photo area: this game's photo if it has one, else his cutout / round photo / number
   const gph = gm ? await loadImg(await getGamePhoto(gm)) : null;
-  const ph = gph ? null : await loadImg(p.cutout || p.photo), top = 120 + sh, bottom = 1000 + sh;
+  const endPh = S.profileAnim && S.profileAnim.cutoutEnd, useEnd = p.cutout && endPh && !opts.photoBox && sharePhotoPick() === "serious";
+  const ph = gph ? null : await loadImg(useEnd ? endPh : p.cutout || p.photo), top = 120 + sh, bottom = 1000 + sh;
   if (gph) {
     // fit the whole photo in the band (between the banner and the name bar); fill the sides with a dimmed copy
     const bx = 24, by = 250, bw = Wd - 48, bh = 1000 + sh - by;
@@ -1877,7 +1880,8 @@ async function openShareCard(gid = null) {
     ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="season" aria-pressed="${mode === "season"}">Season</button><button type="button" data-m="game" aria-pressed="${mode === "game"}"${games.length ? "" : " disabled"}>One game</button></div>
       ${mode === "game" ? `<select class="pc-ovl-pick" aria-label="Pick a game">${games.map((g) => `<option value="${esc(g.id)}"${g.id === pick ? " selected" : ""}>${esc(fmtShort(g.date) + " · " + g.opp)}${hasScore(g) ? " · " + esc(scoreText(g)) : ""}</option>`).join("")}</select>` : ""}
       ${gm && hasScore(gm) && !VIEW_KEY ? `<div class="pc-ovl-seg seg pc-ovl-score"><button type="button" data-sc="show" aria-pressed="${!gm.scoreOff}">Show score</button><button type="button" data-sc="hide" aria-pressed="${!!gm.scoreOff}">Hide score</button></div>` : ""}
-      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>${!gm && (S.profile || {}).cutout ? `<div class="pc-anim-acts"><button type="button" class="pc-vidbtn pc-gifbtn">▶ Animated GIF</button>${window.MediaRecorder ? `<button type="button" class="pc-vidbtn pc-movbtn">▶ Video</button>` : ""}</div><p class="pc-anim-help">GIF plays by itself in texts. Video is best for Instagram.</p>` : ""}<p class="pc-ovl-msg"></p>`;
+      ${(S.profile || {}).cutout && S.profileAnim && S.profileAnim.cutoutEnd && !(gm && gm.photoAt) ? `<div class="pc-ovl-seg seg pc-ovl-photo"><button type="button" data-ph="smiling" aria-pressed="${sharePhotoPick() === "smiling"}">Smiling</button><button type="button" data-ph="serious" aria-pressed="${sharePhotoPick() === "serious"}">Serious</button></div>` : ""}
+      <img class="pc-tc" src="${url}" alt="Player trading card"><div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>${!gm && (S.profile || {}).cutout ? `<div class="pc-anim-acts"><button type="button" class="pc-vidbtn pc-gifbtn">▶ Animated GIF</button></div><p class="pc-anim-help">The GIF plays by itself in texts (smiling to serious).</p>` : ""}<p class="pc-ovl-msg"></p>`;
     ov.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => { if (b.disabled) return; mode = b.dataset.m; draw(); }));
     const sel = ov.querySelector(".pc-ovl-pick"); if (sel) sel.onchange = () => { pick = sel.value; draw(); };
     // Show / Hide score: remembered on that game (the son's card follows it).
@@ -1887,7 +1891,7 @@ async function openShareCard(gid = null) {
       const i = games.findIndex((g) => g.id === gm.id); if (i >= 0) games[i] = ng; draw();
     }));
     wire();
-    const vb = ov.querySelector(".pc-movbtn"); if (vb) vb.onclick = () => makeCardVideo(ov, () => draw());
+    ov.querySelectorAll("[data-ph]").forEach((b) => (b.onclick = () => { if (sharePhotoPick() === b.dataset.ph) return; try { localStorage.setItem("pgSharePhoto", b.dataset.ph); } catch {} draw(); }));
     const gb2 = ov.querySelector(".pc-gifbtn"); if (gb2) gb2.onclick = () => makeCardGif(ov, () => draw());
   };
   const wire = () => {

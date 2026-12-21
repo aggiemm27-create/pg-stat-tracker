@@ -326,7 +326,7 @@ canvas.chart{cursor:default}
 .pc-qtr span{font-size:.75rem;font-weight:700;color:var(--muted)}
 .pc-cutprev{width:96px;height:96px;border-radius:12px;background:var(--bar);color:#a9bbdb;font-size:.75rem;display:grid;place-items:center;text-align:center;overflow:hidden;flex:none;padding:4px;box-sizing:border-box}
 .pc-cutprev img{max-width:100%;max-height:100%;object-fit:contain}
-.pc-ovl{position:fixed;inset:0;z-index:40;background:rgba(5,10,20,.8);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;padding-top:max(16px,env(safe-area-inset-top,0px))}
+.pc-ovl{position:fixed;inset:0;z-index:40;background:rgba(5,10,20,.94);display:flex;flex-direction:column;align-items:center;justify-content:safe center;overflow-y:auto;gap:14px;padding:16px;padding-top:max(16px,env(safe-area-inset-top,0px))}
 .pc-tc{width:min(300px,78vw);height:auto;border-radius:16px;box-shadow:0 18px 40px rgba(0,0,0,.45)}
 .pc-ovl-acts{display:flex;gap:10px;width:min(300px,78vw)}
 .pc-ovl-acts button{flex:1;min-height:48px;border-radius:12px;border:none;font-weight:700;font-size:1rem}
