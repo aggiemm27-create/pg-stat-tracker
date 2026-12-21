@@ -278,7 +278,7 @@ canvas.chart{cursor:default}
 .pc-hero h1{position:relative;z-index:2;margin:18px 0 0;font-family:var(--display);font-weight:700;font-size:3.2rem;line-height:.92;max-width:60%;text-wrap:balance}
 .pc-meta{position:relative;z-index:2;margin:12px 0 2px;font-size:.98rem;max-width:62%}
 .pc-meta2{position:relative;z-index:2;margin:0 0 18px;color:#a9bbdb;font-size:.92rem;max-width:58%}
-.pc-photo{position:absolute;right:0;bottom:0;width:46%;max-width:210px;height:78%;display:flex;align-items:flex-end;justify-content:center;z-index:1}
+.pc-photo{position:absolute;right:-28px;bottom:0;width:58%;max-width:270px;height:90%;display:flex;align-items:flex-end;justify-content:center;z-index:1}
 .pc-cut{max-width:100%;max-height:100%;object-fit:contain;display:block}
 .pc-round{width:150px;height:150px;border-radius:50%;object-fit:cover;border:5px solid var(--gold);margin-bottom:30px}
 .pc-num{font-family:var(--display);font-weight:700;font-size:6rem;line-height:1;color:var(--gold);opacity:.9;margin-bottom:24px}
