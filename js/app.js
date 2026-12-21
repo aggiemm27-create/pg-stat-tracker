@@ -13,6 +13,7 @@ import { computeSeason } from "./season.js";
 
 // This season's team level (shown on Home and Season Stats).
 const SEASON_LABEL = "2026–27 JV";
+const TEAM_NAME = "David Brearley Bears";
 // Son's view-only card: opened as card.html?k=<private key>. No sign-in; read-only.
 const VIEW_KEY = new URLSearchParams(location.search).get("k") || null;
 
@@ -319,7 +320,9 @@ function renderHome() {
   const p = S.profile || {};
   $("h-av").innerHTML = avatarHTML(p);
   $("h-name").textContent = p.name || "Player";
-  $("h-sub").textContent = [p.position || "Point Guard", "David Brearley", SEASON_LABEL].join(" · ");
+  $("h-sub").textContent = p.position || "Point Guard";
+  if ($("h-team")) $("h-team").textContent = TEAM_NAME;
+  if ($("h-year")) $("h-year").textContent = SEASON_LABEL;
   syncBadge();
   renderTestBox();
   renderSpaceWarn();
@@ -952,7 +955,7 @@ function scoreFields(s, g) {
   const v = g.score || {};
   const us = inp("number", "sc-us", v.us ?? ""), them = inp("number", "sc-them", v.them ?? "");
   [us, them].forEach((i) => { i.inputMode = "numeric"; i.min = "0"; i.placeholder = "—"; });
-  const r = el("div", "row2"); r.append(fld("David Brearley", us, "sc-us"), fld(g.opp.replace(/^(vs|@)\s+/, ""), them, "sc-them"));
+  const r = el("div", "row2"); r.append(fld(TEAM_NAME, us, "sc-us"), fld(g.opp.replace(/^(vs|@)\s+/, ""), them, "sc-them"));
   s.append(r);
   const num = (i) => (i.value === "" ? null : Math.max(0, Math.round(+i.value)));
   return () => ({ us: num(us), them: num(them) });
@@ -1374,7 +1377,7 @@ function openPlayerCard(tab, restore = false) {
       <div class="pc-top"><button type="button" class="pc-circ" aria-label="Back to Home">‹</button>
         <div class="pc-acts"><button type="button" class="pc-pill" data-a="share">Share card</button><button type="button" class="pc-pill" data-a="edit">Edit player</button></div></div>
       <h1>${esc(name)}</h1>
-      <p class="pc-meta">David Brearley · #${esc(p.number || "—")} · ${esc(posShort(p.position))} · ${SEASON_LABEL}</p>
+      <p class="pc-meta"><span class="pc-team">${TEAM_NAME}</span>#${esc(p.number || "—")} · ${esc(posShort(p.position))} · ${SEASON_LABEL}</p>
       <p class="pc-meta2">${meta2 ? esc(meta2) : "Add height, weight and grade in Edit player"}</p>
       <div class="pc-photo">${photo}</div>`);
     hero.querySelector(".pc-circ").onclick = () => {
@@ -1451,7 +1454,7 @@ function pcOverview(c) {
     const ini = k.split(/\s+/).length > 1 ? k.split(/\s+/).map((w) => w[0]).join("").slice(0, 3).toUpperCase() : k.slice(0, 3).toUpperCase();
     const lm = prev[0], lmb = lm && lm.b;
     const tile = (l, v) => `<div><span>${l} vs ${esc(k)}</span><b>${v ?? "—"}</b><small>${prev.length ? `${prev.length} game${prev.length === 1 ? "" : "s"} · ${prev.map((x) => fmtShort(x.g.date)).join(", ")}` : "First meeting"}</small></div>`;
-    H += pcCard("Next Game", esc(fmtLong(ng.date)), `<div class="pc-ng"><div class="tm">DB<small>David Brearley</small></div><div class="when">${esc(timeLabel(ng.time))}<small>${ng.ha === "H" ? "Home" : "Away"}${ng.fac ? " · " + esc(ng.fac) : ""}</small></div><div class="tm">${esc(ini)}<small>${esc(k)}</small></div></div>
+    H += pcCard("Next Game", esc(fmtLong(ng.date)), `<div class="pc-ng"><div class="tm">DB<small>${TEAM_NAME}</small></div><div class="when">${esc(timeLabel(ng.time))}<small>${ng.ha === "H" ? "Home" : "Away"}${ng.fac ? " · " + esc(ng.fac) : ""}</small></div><div class="tm">${esc(ini)}<small>${esc(k)}</small></div></div>
       <div class="pc-vs">${tile("PPG", pv("pts"))}${tile("APG", pv("ast"))}</div>
       ${lm ? `<div class="pc-last"><b>Last meeting · ${fmtShort(lm.g.date)}</b>${[lmb.pts != null && lmb.pts + " pts", lmb.ast != null && lmb.ast + " ast", lmb.reb != null && lmb.reb + " reb", lmb.stl != null && lmb.stl + " stl", lmb.fga != null && `${lmb.fgm}-${lmb.fga} FG`].filter(Boolean).join(" · ")}</div>` : ""}`);
   }
@@ -1745,7 +1748,7 @@ async function drawShareCard(gm = null) {
   x.globalAlpha = 0.12; x.strokeStyle = gold; x.lineWidth = 10; x.beginPath(); x.arc(760, 380, 330, 0, Math.PI * 2); x.stroke();
   x.beginPath(); x.moveTo(430, 380); x.lineTo(1090, 380); x.moveTo(760, 50); x.lineTo(760, 710); x.stroke(); x.globalAlpha = 1;
   x.fillStyle = gold; x.font = `700 34px ${B}`; x.textBaseline = "top"; x.textAlign = "left"; x.fillText(SEASON_LABEL.toUpperCase(), 64, 60);
-  x.textAlign = "right"; x.fillText("DAVID BREARLEY", Wd - 64, 60);
+  x.textAlign = "right"; x.fillText(TEAM_NAME.toUpperCase(), Wd - 64, 60);
   // one-game banner: opponent, date, final score
   const sh = gm ? 120 : 0; // everything below moves down on a game card
   if (gm) {
