@@ -2055,6 +2055,16 @@ async function openShareCard(gid = null) {
   draw();
 }
 
+// Full-screen share screens (recap article, breakdown): while one is open, the screen behind it
+// can't scroll, so a swipe can't move the wrong layer. When the iPhone keyboard closes after typing
+// a caption, the page is put back at the top (iOS can leave it shifted, which stopped the share
+// screen from scrolling all the way up). Returns the function that closes the overlay.
+function lockForOverlay(ov) {
+  const sh = $("sheet"), prev = [sh.style.overflow, document.body.style.overflow];
+  sh.style.overflow = "hidden"; document.body.style.overflow = "hidden";
+  ov.addEventListener("focusout", () => setTimeout(() => { if (!ov.contains(document.activeElement)) window.scrollTo(0, 0); }, 50));
+  return () => { ov.remove(); sh.style.overflow = prev[0]; document.body.style.overflow = prev[1]; };
+}
 // Share a recap as a news article (look "A · Sports page"): one tall image or three Instagram
 // slides, with up to 3 of the game's photos (the first picked is the main photo). Drawing is in
 // js/article.js. Works on the son's card too. Nothing is saved.
@@ -2068,7 +2078,7 @@ async function openRecapShare(g) {
   let fill = false; const focus = { ...(g.photoFocus || {}) };
   const caps = { ...(g.photoCaptions || {}) }; // captions typed here save to the game (same as the game page)
   const ov = el("div", "pc-ovl ra-ovl", `<p class="pc-ovl-msg">Making the article…</p>`); document.body.append(ov);
-  const close = () => ov.remove();
+  const close = lockForOverlay(ov);
   const thumbs = {}; await Promise.all(ids.map(async (id) => (thumbs[id] = await getPhotoDoc(id))));
   const a = {
     headline: r.headline || "", subhead: r.subhead || "", paragraphs: r.paragraphs || [],
@@ -2140,7 +2150,7 @@ async function openBreakdownShare(bd) {
   const avg = (k) => { const h = box.filter((x) => x[k] != null); return h.length ? (h.reduce((n, x) => n + x[k], 0) / h.length).toFixed(1) : "—"; };
   const fg = box.filter((x) => x.fga), fgm = fg.reduce((n, x) => n + x.fgm, 0), fga = fg.reduce((n, x) => n + x.fga, 0);
   const ov = el("div", "pc-ovl ra-ovl", `<p class="pc-ovl-msg">Making the image…</p>`); document.body.append(ov);
-  const close = () => ov.remove();
+  const close = lockForOverlay(ov);
   try { await document.fonts.ready; } catch {}
   const photo = await loadImg(p.cutout || p.photo || null);
   const head = [p.position || "Point Guard", TEAM_NAME, p.grade, bd.gamesCovered ? `Based on ${bd.gamesCovered} game${bd.gamesCovered === 1 ? "" : "s"}` : "", `Updated ${fmtLong(bd.written || todayStr())}`].filter(Boolean).join(" · ");
