@@ -2345,7 +2345,7 @@ async function startViewer() {
 // dad's only), newest first, earlier ones kept as History.
 // ---------------------------------------------------------------------------
 const latestBreakdown = () => S.breakdowns.slice().sort((a, b) => (b.added || 0) - (a.added || 0))[0] || null;
-const IMPORT_STEPS = `<ol class="rc-steps"><li>In the app: Game Log → <b>Export stats for Claude</b>.</li><li>Attach that file in a Claude chat in your basketball project and ask for recaps or a Player Breakdown.</li><li>Claude sends a small file and a text block.</li><li>Tap <b>Import from Claude</b> and pick the file, or paste the text block.</li></ol>`;
+const IMPORT_STEPS = `<ol class="rc-steps"><li>In the app: Game Log → <b>Export stats for Claude</b>.</li><li>Attach that file in a Claude chat in your basketball project and ask for recaps or a Player Breakdown.</li><li>Claude sends a small file. Tap it, then Share → <b>Save to Files</b>.</li><li>Tap <b>Import from Claude</b> → <b>Import from file</b> and pick it.</li></ol>`;
 
 function recapView(s, g, reopen) {
   const r = g.recap;
@@ -2365,20 +2365,15 @@ function recapView(s, g, reopen) {
   s.append(acts);
 }
 
-// Import screen: from a file, or pasted text.
+// Import screen: from a file Claude sent (saved to Files on the phone).
 let importBack = null, importBackLabel = "Home";
 function openImport(back, label) {
   if (back) { importBack = back; importBackLabel = label || "Back"; }
   openSheet("Import from Claude", "Recaps and Player Breakdowns", (s) => {
     s.append(el("div", "rc-how", IMPORT_STEPS));
     const f = document.createElement("input"); f.type = "file"; f.accept = ".json,application/json,text/plain"; f.hidden = true; f.id = "imp-file";
-    f.onchange = async () => { const file = f.files && f.files[0]; if (!file) return; runImport(await file.text(), out); f.value = ""; };
+    f.onchange = async () => { const file = f.files && f.files[0]; if (!file) return; runImport(await file.text(), out, file.name); f.value = ""; };
     s.append(f, btn("save", "Import from file", () => f.click()));
-    s.append(el("div", "secttl", "Or paste the text block"));
-    const ta = document.createElement("textarea"); ta.className = "rc-paste"; ta.placeholder = "Paste the text block from Claude here"; ta.rows = 6;
-    // Pasting the block imports it right away (on iPhone a tap on the button can be lost while the keyboard closes).
-    ta.addEventListener("paste", () => setTimeout(() => { if (/pg-stat-tracker/.test(ta.value) && ta.value.lastIndexOf("}") > 0) { ta.blur(); runImport(ta.value, out); } }, 60));
-    s.append(ta, btn("ghost", "Import pasted text", () => { ta.blur(); if (ta.value.trim()) runImport(ta.value, out); else toast("Paste the text block first.", false); }));
     const out = el("div", "rc-out"); s.append(out);
   }, { back: () => importBack(), backLabel: importBackLabel });
 }
@@ -2386,20 +2381,21 @@ function openImport(back, label) {
 const normOpp = (o) => String(o || "").toLowerCase().replace(/^(vs\.?|@|at)\s+/, "").replace(/\s+(hs|high school)$/, "").replace(/[^a-z0-9]+/g, " ").trim();
 // Runs the import and always shows the result: a message at the top (toast) and the details
 // scrolled into view, so it can't be missed. Any unexpected error is shown instead of failing silently.
-function runImport(text, out) {
-  try { runImportInner(text, out); }
+function runImport(text, out, fileName = "") {
+  try { runImportInner(text, out, fileName); }
   catch (e) { out.innerHTML = `<p class="rc-err">Import didn't work: ${esc(e && e.message ? e.message : e)}. Send Claude a screenshot of this.</p>`; }
-  if (out.querySelector(".rc-err") && !out.querySelector(".rc-ok")) toast("Import didn't work. See the message below.", false);
+  if (out.querySelector(".rc-err") && !out.querySelector(".rc-done")) toast("Import didn't work. See the message below.", false);
   requestAnimationFrame(() => out.scrollIntoView({ block: "center", behavior: "smooth" }));
 }
-function runImportInner(text, out) {
+function runImportInner(text, out, fileName = "") {
+  const fileLine = fileName ? `<p class="rc-file">File: ${esc(fileName)}</p>` : "";
   let d;
   try {
     const t = String(text).replace(/```[a-z]*/gi, ""), a = t.indexOf("{"), b = t.lastIndexOf("}"), raw = t.slice(a, b + 1);
     // Curly quotes (from copy/paste on a phone) are turned back into straight ones if the text won't read as is.
     try { d = JSON.parse(raw); } catch { d = JSON.parse(raw.replace(/[\u201c\u201d\u201e\u2033]/g, '"').replace(/[\u2018\u2019]/g, "'")); }
-  } catch (e) { out.innerHTML = `<p class="rc-err">That doesn't look like an import from Claude. Make sure you copied the whole text block, from the first { to the last }.</p>`; return; }
-  if (!d || d.app !== "pg-stat-tracker") { out.innerHTML = `<p class="rc-err">This file isn't for PG Stats. Ask Claude for a PG Stats import (version 3).</p>`; return; }
+  } catch (e) { out.innerHTML = `<p class="rc-err">That file isn't an import from Claude. Pick the .json file Claude sent.</p>` + fileLine; return; }
+  if (!d || d.app !== "pg-stat-tracker") { out.innerHTML = `<p class="rc-err">This file isn't for PG Stats. Ask Claude for a PG Stats import (version 3).</p>` + fileLine; return; }
   const placed = [], missed = [];
   let cardSet = 0, cardKept = 0;
   (Array.isArray(d.recaps) ? d.recaps : []).forEach((r) => {
@@ -2428,12 +2424,9 @@ function runImportInner(text, out) {
   if (placed.length) parts.push(`${placed.length} recap${placed.length === 1 ? "" : "s"}`);
   const cardNote = cardSet ? `<p class="help">Claude's game card stats added for ${cardSet} game${cardSet === 1 ? "" : "s"}.${cardKept ? ` ${cardKept === 1 ? "One game keeps" : `${cardKept} games keep`} the stats you picked yourself (use "Go back to Claude's pick" on the game page to switch).` : ""}</p>` : "";
   if (bdOK) parts.push("1 Player Breakdown");
-  out.innerHTML = (parts.length ? `<p class="rc-ok">Imported ${parts.join(" and ")}.</p>` : `<p class="rc-err">Nothing was imported.</p>`) + cardNote +
-    (placed.length ? `<div class="mlist">${placed.map((g) => `<button type="button" class="ghost" data-g="${esc(g.id)}">Read: ${esc(g.opp)} · ${esc(fmtShort(g.date))}</button>`).join("")}</div>` : "") +
-    (bdOK ? `<button type="button" class="ghost rc-readbd">Read the Player Breakdown</button>` : "") +
+  const added = [...placed.map((g) => `Recap: ${esc(g.opp)} · ${esc(fmtShort(g.date))}`), ...(bdOK ? ["Player Breakdown"] : [])];
+  out.innerHTML = (parts.length ? `<div class="rc-done"><b>✓ File imported</b>${fileLine}<ul>${added.map((x) => `<li>${x}</li>`).join("")}</ul></div>` : `<p class="rc-err">Nothing was imported.</p>` + fileLine) + cardNote +
     (missed.length ? `<p class="rc-err">Couldn't place: ${missed.map(esc).join("; ")}. Nothing was changed for ${missed.length === 1 ? "it" : "those"}.</p>` : "");
-  out.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => { gpTab[b.dataset.g] = "recap"; openGame(b.dataset.g, false); }));
-  const rb = out.querySelector(".rc-readbd"); if (rb) rb.onclick = () => openBreakdown(null, home, "Home");
   if (parts.length) toast(`Imported ${parts.join(" and ")}`, false);
 }
 

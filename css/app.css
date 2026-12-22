@@ -412,7 +412,6 @@ canvas.chart{cursor:default}
 .bd-art h3{font-family:var(--display);font-size:1.25rem;margin:14px 0 4px;color:var(--bar)}
 .bd-headline{color:var(--muted);font-size:.85rem;font-weight:600}
 .bd-note{font-style:italic;color:var(--muted);font-size:.88rem}
-.rc-paste{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;font-size:.9rem;background:var(--surface);color:var(--fg);margin-bottom:8px}
 .rc-out{margin-top:12px;display:flex;flex-direction:column;gap:8px}
 .rc-ok{font-weight:700;color:var(--ok,#1a7f37);margin:0}
 .rc-err{color:var(--hot,#c0392b);margin:0}
@@ -475,3 +474,7 @@ tr[data-bd]{cursor:pointer}
 .cs-opt i{font-style:normal;font-weight:800;color:var(--on-gold);background:var(--gold);border-radius:50%;width:26px;height:26px;display:grid;place-items:center}
 .cs-opt:not(.on) i{background:none}
 .cs-opt.on{border-color:var(--gold)}
+.rc-done{background:var(--surface);border:2px solid var(--make);border-radius:12px;padding:12px 14px}
+.rc-done b{display:block;font-size:1.05rem;color:var(--make)}
+.rc-done ul{margin:6px 0 0;padding-left:18px}
+.rc-file{margin:2px 0 0;font-size:.85rem;color:var(--muted);word-break:break-all}
