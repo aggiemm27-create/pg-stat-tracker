@@ -2118,9 +2118,9 @@ async function openRecapShare(g) {
   const p = S.profile || {};
   const ids = photoIds(g), main = cardPhotoId(g);
   let picked = [main, ...ids.filter((id) => id !== main)].filter(Boolean).slice(0, 3), mode = "article", out = [];
-  // Photos are shown whole unless "Fill the box" is on; then each is cropped around the spot tapped
-  // (saved on the game as photoFocus so it's remembered; on the son's card only for this visit).
-  let fill = false; const focus = { ...(g.photoFocus || {}) };
+  // "Fill the box" is the default (Mark, Dec 22): each photo is cropped around the spot tapped (saved on the
+  // game as photoFocus; on the son's card only for this visit). "Whole photos" shows them uncropped.
+  let fill = true; const focus = { ...(g.photoFocus || {}) };
   // Saved layout (Save this layout): photos and their order, Whole/Fill, Article/Slides. The son's
   // card shows the article exactly this way, with nothing to change.
   const L = g.articleLayout;
