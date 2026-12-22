@@ -1715,7 +1715,7 @@ function pcSplits(c) {
 // (time the card photo last changed) tells the rest of the app a card photo exists.
 // Games saved before galleries have photoAt only, with the photo in gamePhotos/<gameId>.
 const MAX_GAME_PHOTOS = 5;
-// Credit line under every photo in a shared recap (the photographer). Captions are per photo.
+// Credit line under a photo in a shared recap when it has no caption (the photographer).
 const PHOTO_CREDIT = "Photo: Shayla Ward";
 const photoDocCache = {};
 function photoIds(g) { return g ? (g.photos || (g.photoAt ? [g.id] : [])) : []; }
@@ -1801,7 +1801,7 @@ function gamePhotoSection(s, g, redraw) {
       };
       row.append(th, ta); list.append(row);
     });
-    s.append(list, el("p", "help", `Shared recaps show each caption under its photo, with "${PHOTO_CREDIT}". A blank caption shows only that credit.`));
+    s.append(list, el("p", "help", `Shared recaps show each caption under its photo. A photo with no caption shows "${PHOTO_CREDIT}".`));
   }
   if (ids.length < MAX_GAME_PHOTOS) { const a = btn("ghost", ids.length ? "Add more photos" : "Add photos", () => pickGamePhotos(g, reopen)); a.classList.add("gp-add"); s.append(a); }
   s.append(el("p", "help", ids.length ? "Tap a photo to see it big. ★ Use on card puts it on this game's share card." : "The starred photo goes on this game's share card. The season card keeps his cutout."));
@@ -2083,7 +2083,8 @@ async function openRecapShare(g) {
     const loaded = await Promise.all(picked.map(async (id) => ({ id, img: await loadImg(thumbs[id]) })));
     const ok = loaded.filter((x) => x.img);
     a.photos = ok.map((x) => x.img); a.fill = fill; a.focus = ok.map((x) => focus[x.id] || null);
-    a.caps = ok.map((x) => ({ text: (caps[x.id] || "").trim(), credit: PHOTO_CREDIT }));
+    // The credit shows only under photos with no caption.
+    a.caps = ok.map((x) => { const t = (caps[x.id] || "").trim(); return { text: t, credit: t ? "" : PHOTO_CREDIT }; });
     try { out = mode === "article" ? [drawArticle(a)] : drawSlides(a); }
     catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the article.</p>`; setTimeout(close, 1500); return; }
     const pics = ids.length ? `<p class="pc-ovl-msg">Photos: tap to pick up to 3. Number 1 is the main photo.</p><div class="ra-pics">${ids.map((id) => {
