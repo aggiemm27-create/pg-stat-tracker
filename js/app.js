@@ -1503,6 +1503,39 @@ function openCardStats(g, back) {
   const keys = Object.keys(CARD_STATS).filter((k) => v[k] != null).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
   let picked = cur.filter((k) => keys.includes(k));
   openSheet("Game card stats", `${g.opp} · ${fmtShort(g.date)} · PTS is always on the card. Pick 3 more.`, (s) => {
+    // Order on the card (Dec 21, 2026): a preview row like the card, PTS fixed first; drag a stat
+    // left or right (or use its arrows) to change the order. The card and the article follow it.
+    const row = el("div", "cs-order"), hint = el("p", "help", "On the card, in this order. Drag a stat to move it, or use its arrows.");
+    const move = (i, j) => { if (j < 0 || j >= picked.length) return; const [k] = picked.splice(i, 1); picked.splice(j, 0, k); paint(); };
+    const paintRow = () => {
+      row.innerHTML = `<div class="cs-slot fixed"><b>${b0.pts ?? "—"}</b><span>PTS</span></div>`;
+      picked.forEach((k, i) => {
+        const slot = el("div", "cs-slot", `<b>${cardShow(k, v[k])}</b><span>${CARD_STATS[k][0]}</span>`);
+        slot.dataset.i = i;
+        const arr = el("div", "cs-arr");
+        const L = btn("", "‹", () => move(i, i - 1)), R = btn("", "›", () => move(i, i + 1));
+        L.setAttribute("aria-label", `Move ${CARD_STATS[k][0]} left`); R.setAttribute("aria-label", `Move ${CARD_STATS[k][0]} right`);
+        L.disabled = i === 0; R.disabled = i === picked.length - 1;
+        arr.append(L, R); slot.append(arr);
+        // Drag: follow the finger sideways; on release, drop into the slot under the finger.
+        slot.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("button")) return;
+          const x0 = e.clientX; slot.setPointerCapture(e.pointerId); slot.classList.add("drag");
+          const mv = (ev) => { slot.style.transform = `translateX(${ev.clientX - x0}px)`; };
+          const up = (ev) => {
+            slot.removeEventListener("pointermove", mv); slot.removeEventListener("pointerup", up); slot.removeEventListener("pointercancel", up);
+            slot.classList.remove("drag"); slot.style.transform = "";
+            const slots = [...row.querySelectorAll(".cs-slot:not(.fixed)")];
+            let j = i; slots.forEach((o, n) => { const r = o.getBoundingClientRect(); if (ev.clientX >= r.left && ev.clientX <= r.right) j = n; });
+            if (ev.clientX < slots[0].getBoundingClientRect().left) j = 0;
+            if (j !== i) move(i, j);
+          };
+          slot.addEventListener("pointermove", mv); slot.addEventListener("pointerup", up); slot.addEventListener("pointercancel", up);
+        });
+        row.append(slot);
+      });
+    };
+    const b0 = gameStats(g);
     const list = el("div", "cs-list"), cnt = el("p", "help", ""), save = btn("save", "Save", () => {
       saveGame({ ...latest(g), cardMine: picked.slice() }); queueShare(); back(); toast("Card stats saved", false);
     });
@@ -1518,8 +1551,9 @@ function openCardStats(g, back) {
       });
       cnt.textContent = `${picked.length} of 3 picked. Listed best first by the app's rule.`;
       save.disabled = picked.length !== 3;
+      paintRow();
     };
-    s.append(cnt, list, save); paint();
+    s.append(row, hint, cnt, list, save); paint();
   }, { back, backLabel: "Game" });
 }
 
