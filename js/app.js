@@ -1042,11 +1042,18 @@ $("l-end").onclick = endGame;
 function openSchedule() {
   const list = S.games.slice().sort(byDate), today = todayStr();
   const left = list.filter((g) => !g.cancelled && g.status !== "done" && g.date >= today).length;
-  openSheet("Schedule", `${left} game${left === 1 ? "" : "s"} remaining · tap a game to open it`, (s) => {
+  openSheet("Schedule", `${left} game${left === 1 ? "" : "s"} remaining · tap a game to open it · press and hold to edit it`, (s) => {
     const l = el("div", "");
     list.forEach((g) => {
       const tag = g.cancelled ? "Cancelled" : g.status === "live" ? "Live" : g.type;
-      const r = btn("srow" + (g.date < today ? " past" : "") + (g.cancelled ? " cx" : ""), "", () => (g.status === "done" ? openGame(g.id, true) : gameForm(g)));
+      const r = btn("srow" + (g.date < today ? " past" : "") + (g.cancelled ? " cx" : ""), "", () => { if (held) { held = false; return; } (g.status === "done" ? openGame(g.id, true) : gameForm(g)); });
+      // Press and hold (about half a second) opens Edit game (opponent, date, time, facility), saved games too.
+      let held = false, timer = null, x0 = 0, y0 = 0;
+      const cancel = () => { clearTimeout(timer); timer = null; };
+      r.addEventListener("pointerdown", (e) => { held = false; x0 = e.clientX; y0 = e.clientY; cancel(); timer = setTimeout(() => { held = true; timer = null; if (navigator.vibrate) navigator.vibrate(15); gameForm(g); }, 550); });
+      r.addEventListener("pointermove", (e) => { if (timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+      ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => r.addEventListener(ev, cancel));
+      r.addEventListener("contextmenu", (e) => e.preventDefault());
       r.append(el("div", "d", fmtShort(g.date)), el("div", "o", esc(g.opp)), el("span", "tag " + tag, tag),
         el("div", "m", `${timeLabel(g.time)} · ${g.ha === "H" ? "Home" : "Away"}${g.fac ? " · " + esc(g.fac) : ""}${g.status === "done" ? " · ✓ stats saved" : ""}`));
       l.append(r);
