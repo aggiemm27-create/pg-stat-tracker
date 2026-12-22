@@ -141,7 +141,7 @@ function startListening() {
     }
     afterData();
   }));
-  S.unsubs.push(watch("breakdowns", (rows) => { S.breakdowns = rows; if ($("v-home") && !$("v-home").hidden && $("sheet").hidden) renderHome(); }));
+  S.unsubs.push(watch("breakdowns", (rows) => { S.breakdowns = rows; S.breakdownsLoaded = true; applyNameFix(); if ($("v-home") && !$("v-home").hidden && $("sheet").hidden) renderHome(); }));
   S.unsubs.push(watch("settings", (rows, pend, fromCache) => {
     S.settings = rows.find((r) => r.id === "main") || {}; S.pending.settings = pend; S.loaded.settings = true;
     S.settingsFromServer = S.settingsFromServer || !fromCache; afterData();
@@ -186,9 +186,38 @@ function applyScheduleUpdate() {
   toast("Schedule updated to the team's new schedule", false);
 }
 
+// Name rule (Mark, Dec 22, 2026): write-ups call him just "Ward" ("Mark Ward Jr." and "Ward Jr." become "Ward").
+const wardName = (t) => (typeof t === "string" ? t.replace(/(?:Mark )?Ward Jr\.?/g, "Ward") : t);
+// One-time cleanup of recaps, photo captions and breakdowns saved before the rule (settings/main.nameFix).
+let nameFixDone = false;
+function applyNameFix() {
+  if (VIEW_KEY || nameFixDone || !S.settingsFromServer || !S.loaded.games || !S.breakdownsLoaded || (S.settings.nameFix || 0) >= 1) return;
+  nameFixDone = true;
+  let n = 0;
+  S.rawGames.forEach((g) => {
+    let ng = null;
+    if (g.recap) {
+      const r = g.recap, nr = { ...r, headline: wardName(r.headline), subhead: wardName(r.subhead), paragraphs: (r.paragraphs || []).map(wardName) };
+      if (JSON.stringify(nr) !== JSON.stringify(r)) ng = { ...g, recap: nr };
+    }
+    if (g.photoCaptions) {
+      const c = {}; Object.entries(g.photoCaptions).forEach(([k, v]) => (c[k] = wardName(v)));
+      if (JSON.stringify(c) !== JSON.stringify(g.photoCaptions)) ng = { ...(ng || g), photoCaptions: c };
+    }
+    if (ng) { saveGame(ng); n++; }
+  });
+  S.breakdowns.forEach((b) => {
+    const nb = { ...b, sections: (b.sections || []).map((x) => (Array.isArray(x) ? [x[0], wardName(x[1])] : { ...x, t: wardName(x.t) })), note: wardName(b.note) };
+    if (JSON.stringify(nb) !== JSON.stringify(b)) { const { id, ...rest } = nb; put("breakdowns", id, rest); n++; }
+  });
+  merge("settings", "main", { nameFix: 1 });
+  if (n) { queueShare(); toast(`Updated "Ward Jr." to "Ward" in ${n} saved write-up${n === 1 ? "" : "s"}`, false); }
+}
+
 function afterData() {
   if (!S.loaded.games || !S.loaded.plays) return;
   applyScheduleUpdate();
+  applyNameFix();
   queueShare();
   if (!S.routed) {
     S.routed = true;
@@ -2614,7 +2643,7 @@ function runImportInner(text, out, fileName = "") {
     const g = cands.length === 1 ? cands[0] : null;
     if (!g) { missed.push(`${r.gameDate}${r.opponent ? " " + r.opponent : ""} (${cands.length ? "more than one game that day" : "no game on that date"})`); return; }
     if (r.opponent && normOpp(g.opp) !== normOpp(r.opponent)) { missed.push(`${r.gameDate} ${r.opponent} (that day's game is ${g.opp})`); return; }
-    const recap = { headline: String(r.headline), subhead: String(r.subhead || ""), paragraphs: (r.paragraphs || []).map(String), written: r.written || todayStr(), added: todayStr() };
+    const recap = { headline: wardName(String(r.headline)), subhead: wardName(String(r.subhead || "")), paragraphs: (r.paragraphs || []).map((t) => wardName(String(t))), written: r.written || todayStr(), added: todayStr() };
     // Optional "cardStats": Claude's 3 picks for the game card (besides PTS). Mark's own pick still wins.
     const cs = Array.isArray(r.cardStats) ? r.cardStats.map(String).filter((k) => CARD_STATS[k] && k !== "pts") : [];
     const uniq = [...new Set(cs)].slice(0, 3);
@@ -2624,7 +2653,7 @@ function runImportInner(text, out, fileName = "") {
   let bdOK = false;
   const bd = d.breakdown;
   if (bd && Array.isArray(bd.sections) && bd.sections.length) {
-    const bid = `b${Date.now()}`, rec = { gamesCovered: bd.gamesCovered || null, throughDate: bd.throughDate || null, sections: bd.sections.map((x) => ({ h: String(x[0]), t: String(x[1]) })), note: String(bd.note || ""), written: bd.written || todayStr(), added: Date.now() };
+    const bid = `b${Date.now()}`, rec = { gamesCovered: bd.gamesCovered || null, throughDate: bd.throughDate || null, sections: bd.sections.map((x) => ({ h: String(x[0]), t: wardName(String(x[1])) })), note: wardName(String(bd.note || "")), written: bd.written || todayStr(), added: Date.now() };
     put("breakdowns", bid, rec); S.breakdowns = [...S.breakdowns.filter((x) => x.id !== bid), { id: bid, ...rec }];
     bdOK = true;
   }
