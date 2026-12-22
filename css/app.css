@@ -402,8 +402,6 @@ canvas.chart{cursor:default}
 .pc-strip2{grid-template-columns:1fr 1fr;border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
 .rc-seg{margin-bottom:12px}
 .rc-none{font-size:1rem}
-.rc-how{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:6px 0 12px}
-.rc-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:.92rem}
 .rc-art{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 16px 8px;margin-bottom:12px;line-height:1.5}
 .rc-art h2{font-family:var(--display);font-size:1.7rem;line-height:1.05;margin:0 0 6px}
 .rc-art .rc-sub{color:var(--muted);font-weight:600;margin:0 0 12px}
@@ -412,7 +410,6 @@ canvas.chart{cursor:default}
 .bd-art h3{font-family:var(--display);font-size:1.25rem;margin:14px 0 4px;color:var(--bar)}
 .bd-headline{color:var(--muted);font-size:.85rem;font-weight:600}
 .bd-note{font-style:italic;color:var(--muted);font-size:.88rem}
-.rc-paste{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;font-size:.9rem;background:var(--surface);color:var(--fg);margin-bottom:8px}
 .rc-out{margin-top:12px;display:flex;flex-direction:column;gap:8px}
 .rc-ok{font-weight:700;color:var(--ok,#1a7f37);margin:0}
 .rc-err{color:var(--hot,#c0392b);margin:0}
@@ -475,3 +472,9 @@ tr[data-bd]{cursor:pointer}
 .cs-opt i{font-style:normal;font-weight:800;color:var(--on-gold);background:var(--gold);border-radius:50%;width:26px;height:26px;display:grid;place-items:center}
 .cs-opt:not(.on) i{background:none}
 .cs-opt.on{border-color:var(--gold)}
+.rc-done{background:var(--surface);border:2px solid var(--make);border-radius:12px;padding:12px 14px}
+.rc-done b{display:block;font-size:1.05rem;color:var(--make)}
+.rc-done ul{margin:6px 0 0;padding-left:18px}
+.rc-file{margin:2px 0 0;font-size:.85rem;color:var(--muted);word-break:break-all}
+.rc-li{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px}
+.rc-li span{font-weight:400;font-size:.9rem;color:var(--muted)}
