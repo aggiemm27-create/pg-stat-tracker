@@ -186,8 +186,8 @@ function applyScheduleUpdate() {
   toast("Schedule updated to the team's new schedule", false);
 }
 
-// Name rule (Mark, Dec 22, 2026): write-ups call him "Ward", not "Ward Jr." ("Mark Ward Jr." stays as is).
-const wardName = (t) => (typeof t === "string" ? t.replace(/(?<!Mark )Ward Jr\.?/g, "Ward") : t);
+// Name rule (Mark, Dec 22, 2026): write-ups call him just "Ward" ("Mark Ward Jr." and "Ward Jr." become "Ward").
+const wardName = (t) => (typeof t === "string" ? t.replace(/(?:Mark )?Ward Jr\.?/g, "Ward") : t);
 // One-time cleanup of recaps, photo captions and breakdowns saved before the rule (settings/main.nameFix).
 let nameFixDone = false;
 function applyNameFix() {
