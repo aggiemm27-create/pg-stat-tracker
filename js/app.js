@@ -2114,6 +2114,12 @@ async function openRecapShare(g) {
   // Photos are shown whole unless "Fill the box" is on; then each is cropped around the spot tapped
   // (saved on the game as photoFocus so it's remembered; on the son's card only for this visit).
   let fill = false; const focus = { ...(g.photoFocus || {}) };
+  // Saved layout (Save this layout): photos and their order, Whole/Fill, Article/Slides. The son's
+  // card shows the article exactly this way, with nothing to change.
+  const L = g.articleLayout;
+  if (L) { if (Array.isArray(L.picked)) picked = L.picked.filter((id) => ids.includes(id)).slice(0, 3); fill = !!L.fill; if (L.mode === "slides") mode = "slides"; }
+  const layoutNow = () => JSON.stringify({ picked, fill, mode });
+  let savedLayout = L ? JSON.stringify({ picked: L.picked || [], fill: !!L.fill, mode: L.mode || "article" }) : null;
   const caps = { ...(g.photoCaptions || {}) }; // captions typed here save to the game (same as the game page)
   const ov = el("div", "pc-ovl ra-ovl", `<p class="pc-ovl-msg">Making the article…</p>`); document.body.append(ov);
   const close = lockForOverlay(ov);
@@ -2137,6 +2143,11 @@ async function openRecapShare(g) {
     a.caps = ok.map((x) => { const t = (caps[x.id] || "").trim(); return { text: t, credit: t ? "" : PHOTO_CREDIT }; });
     try { out = mode === "article" ? [drawArticle(a)] : drawSlides(a); }
     catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the article.</p>`; setTimeout(close, 1500); return; }
+    const prev = `<div class="ra-prev">${out.map((c, i) => `<img class="pc-tc ra-img" src="${c.toDataURL("image/jpeg", 0.9)}" alt="${mode === "article" ? "Recap article" : `Slide ${i + 1}`}">`).join("")}</div>`;
+    const acts = `<div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">${mode === "article" ? "Share image" : "Share 3 slides"}</button></div><p class="pc-ovl-msg ra-msg"></p>`;
+    if (VIEW_KEY) { ov.innerHTML = prev + acts; wireShare(); return; } // son's card: just the article and Share
+    const same = savedLayout === layoutNow();
+    const saveBtn = `<button type="button" class="ra-save${same ? " done" : ""}"${same ? " disabled" : ""}>${same ? "✓ Layout saved" : "Save this layout"}</button>`;
     const pics = ids.length ? `<p class="pc-ovl-msg">Photos: tap to pick up to 3. Number 1 is the main photo.</p><div class="ra-pics">${ids.map((id) => {
       const n = picked.indexOf(id); return `<button type="button" class="ra-pic${n >= 0 ? " on" : ""}" data-id="${esc(id)}" aria-pressed="${n >= 0}" aria-label="Photo${n >= 0 ? `, number ${n + 1}` : ""}"><img src="${esc(thumbs[id] || "")}" alt="">${n >= 0 ? `<i>${n + 1}</i>` : ""}</button>`; }).join("")}</div>` : `<p class="pc-ovl-msg">Add game photos on the game page to put them in the article.</p>`;
     const fit = picked.length ? `<div class="pc-ovl-seg seg"><button type="button" data-f="0" aria-pressed="${!fill}">Whole photos</button><button type="button" data-f="1" aria-pressed="${fill}">Fill the box</button></div>` +
@@ -2145,8 +2156,7 @@ async function openRecapShare(g) {
     const capEd = !VIEW_KEY && ok.length ? `<p class="pc-ovl-msg">Captions (they save to the game). Blank shows "${PHOTO_CREDIT}" only.</p><div class="ra-caps">${ok.map((x, i) =>
       `<div class="ra-cap"><img src="${esc(thumbs[x.id] || "")}" alt=""><textarea rows="2" data-id="${esc(x.id)}" aria-label="Caption for photo ${i + 1}" placeholder="Caption for photo ${i + 1}">${esc(caps[x.id] || "")}</textarea></div>`).join("")}</div>` : "";
     ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="article" aria-pressed="${mode === "article"}">Article</button><button type="button" data-m="slides" aria-pressed="${mode === "slides"}">Instagram slides</button></div>${pics}${capEd}${fit}
-      <div class="ra-prev">${out.map((c, i) => `<img class="pc-tc ra-img" src="${c.toDataURL("image/jpeg", 0.9)}" alt="${mode === "article" ? "Recap article" : `Slide ${i + 1}`}">`).join("")}</div>
-      <div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">${mode === "article" ? "Share image" : "Share 3 slides"}</button></div><p class="pc-ovl-msg ra-msg"></p>`;
+      ${prev}${saveBtn}${acts}`;
     ov.querySelectorAll("[data-m]").forEach((x) => (x.onclick = () => { if (mode !== x.dataset.m) { mode = x.dataset.m; draw(); } }));
     ov.querySelectorAll(".ra-cap textarea").forEach((t) => (t.onchange = () => {
       const id = t.dataset.id, v = t.value.trim(); if (v) caps[id] = v; else delete caps[id];
@@ -2169,6 +2179,15 @@ async function openRecapShare(g) {
       else { ov.querySelector(".ra-msg").textContent = "Pick only 3. Tap one to remove it first."; return; }
       draw();
     }));
+    const sv = ov.querySelector(".ra-save");
+    if (sv) sv.onclick = () => {
+      saveGame({ ...latest(g), articleLayout: { picked: picked.slice(), fill, mode } }); queueShare();
+      savedLayout = layoutNow(); sv.textContent = "✓ Layout saved"; sv.classList.add("done"); sv.disabled = true;
+      ov.querySelector(".ra-msg").textContent = "Saved. Your son's card shows the article this way.";
+    };
+    wireShare();
+  };
+  const wireShare = () => {
     ov.querySelector(".cl").onclick = close;
     ov.querySelector(".sh").onclick = async () => {
       const msg = ov.querySelector(".ra-msg");
@@ -2409,7 +2428,7 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap", "cardMine", "cardClaude", "photoFocus", "photoCaptions"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap", "cardMine", "cardClaude", "photoFocus", "photoCaptions", "articleLayout"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
