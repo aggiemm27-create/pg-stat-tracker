@@ -2436,6 +2436,7 @@ function openBreakdown(id = null, back, label) {
     if (!cur) {
       s.append(el("p", "help", "No breakdown yet. Claude writes it from his stats: profile, strengths, tendencies, areas to develop, how defenses will play him, and practice focus. It gets more useful after 4 or 5 games."));
       s.append(el("div", "rc-how", IMPORT_STEPS));
+      s.append(btn("ghost", "Export stats for Claude", exportCSV));
       s.append(btn("save", "Import from Claude", () => openImport(() => openBreakdown(), "Player Breakdown")));
       return;
     }
@@ -2443,6 +2444,7 @@ function openBreakdown(id = null, back, label) {
     s.append(el("article", "rc-art bd-art", `<p class="bd-headline">${esc(head)}</p>` +
       (cur.sections || []).map(([h, t]) => `<h3>${esc(h)}</h3><p>${esc(t)}</p>`).join("") + (cur.note ? `<p class="bd-note">${esc(cur.note)}</p>` : "")));
     if (cur !== list[0]) s.append(btn("ghost", "Back to the newest breakdown", () => openBreakdown()));
+    s.append(btn("ghost", "Export stats for Claude", exportCSV));
     s.append(btn("save", "Import new breakdown", () => openImport(() => openBreakdown(), "Player Breakdown")));
     const older = list.filter((x) => x !== cur);
     if (older.length) {
