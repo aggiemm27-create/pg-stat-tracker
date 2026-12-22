@@ -221,6 +221,9 @@ const gameStats = (g) => (g.sb ? { ...g.sbStats, defl: null } : statsFromPlays(s
 function savePlay(p) { S.plays.push(p); S.rawPlays.push(p); const { id, ...d } = p; put("plays", id, clean(d)); render(); }
 function updPlay(p, changes) { Object.assign(p, changes); const { id, ...d } = p; put("plays", id, clean(d)); render(); }
 function delPlay(p) { S.plays = S.plays.filter((x) => x.id !== p.id); S.rawPlays = S.rawPlays.filter((x) => x.id !== p.id); remove("plays", p.id); render(); }
+// The newest saved copy of a game. Screens keep the copy they were drawn with, which goes stale
+// when another screen (like the share screen) saves the same game, so saves and shares use this.
+const latest = (g) => (g && S.games.find((x) => x.id === g.id)) || g;
 function saveGame(g) {
   const i = S.games.findIndex((x) => x.id === g.id);
   if (i >= 0) S.games[i] = g; else S.games.push(g);
@@ -1491,7 +1494,7 @@ function cardStatsSection(s, g, reopen) {
     <div class="box cs-box">${chip("PTS", b.pts ?? "—")}${pk.keys.map((k) => chip(CARD_STATS[k][0], cardShow(k, v[k]))).join("")}</div></div>`);
   const acts = el("div", "mlist");
   acts.append(btn("ghost", "Change card stats", () => openCardStats(g, reopen)));
-  if (g.cardMine) acts.append(btn("ghost", g.cardClaude ? "Go back to Claude's pick" : "Go back to the app's pick", () => { saveGame({ ...g, cardMine: null }); queueShare(); reopen(); }));
+  if (g.cardMine) acts.append(btn("ghost", g.cardClaude ? "Go back to Claude's pick" : "Go back to the app's pick", () => { saveGame({ ...latest(g), cardMine: null }); queueShare(); reopen(); }));
   box.querySelector(".bd").append(acts);
   s.append(box);
 }
@@ -1500,8 +1503,41 @@ function openCardStats(g, back) {
   const keys = Object.keys(CARD_STATS).filter((k) => v[k] != null).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
   let picked = cur.filter((k) => keys.includes(k));
   openSheet("Game card stats", `${g.opp} · ${fmtShort(g.date)} · PTS is always on the card. Pick 3 more.`, (s) => {
+    // Order on the card (Dec 21, 2026): a preview row like the card, PTS fixed first; drag a stat
+    // left or right (or use its arrows) to change the order. The card and the article follow it.
+    const row = el("div", "cs-order"), hint = el("p", "help", "On the card, in this order. Drag a stat to move it, or use its arrows.");
+    const move = (i, j) => { if (j < 0 || j >= picked.length) return; const [k] = picked.splice(i, 1); picked.splice(j, 0, k); paint(); };
+    const paintRow = () => {
+      row.innerHTML = `<div class="cs-slot fixed"><b>${b0.pts ?? "—"}</b><span>PTS</span></div>`;
+      picked.forEach((k, i) => {
+        const slot = el("div", "cs-slot", `<b>${cardShow(k, v[k])}</b><span>${CARD_STATS[k][0]}</span>`);
+        slot.dataset.i = i;
+        const arr = el("div", "cs-arr");
+        const L = btn("", "‹", () => move(i, i - 1)), R = btn("", "›", () => move(i, i + 1));
+        L.setAttribute("aria-label", `Move ${CARD_STATS[k][0]} left`); R.setAttribute("aria-label", `Move ${CARD_STATS[k][0]} right`);
+        L.disabled = i === 0; R.disabled = i === picked.length - 1;
+        arr.append(L, R); slot.append(arr);
+        // Drag: follow the finger sideways; on release, drop into the slot under the finger.
+        slot.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("button")) return;
+          const x0 = e.clientX; slot.setPointerCapture(e.pointerId); slot.classList.add("drag");
+          const mv = (ev) => { slot.style.transform = `translateX(${ev.clientX - x0}px)`; };
+          const up = (ev) => {
+            slot.removeEventListener("pointermove", mv); slot.removeEventListener("pointerup", up); slot.removeEventListener("pointercancel", up);
+            slot.classList.remove("drag"); slot.style.transform = "";
+            const slots = [...row.querySelectorAll(".cs-slot:not(.fixed)")];
+            let j = i; slots.forEach((o, n) => { const r = o.getBoundingClientRect(); if (ev.clientX >= r.left && ev.clientX <= r.right) j = n; });
+            if (ev.clientX < slots[0].getBoundingClientRect().left) j = 0;
+            if (j !== i) move(i, j);
+          };
+          slot.addEventListener("pointermove", mv); slot.addEventListener("pointerup", up); slot.addEventListener("pointercancel", up);
+        });
+        row.append(slot);
+      });
+    };
+    const b0 = gameStats(g);
     const list = el("div", "cs-list"), cnt = el("p", "help", ""), save = btn("save", "Save", () => {
-      saveGame({ ...g, cardMine: picked.slice() }); queueShare(); back(); toast("Card stats saved", false);
+      saveGame({ ...latest(g), cardMine: picked.slice() }); queueShare(); back(); toast("Card stats saved", false);
     });
     const paint = () => {
       list.innerHTML = "";
@@ -1515,8 +1551,9 @@ function openCardStats(g, back) {
       });
       cnt.textContent = `${picked.length} of 3 picked. Listed best first by the app's rule.`;
       save.disabled = picked.length !== 3;
+      paintRow();
     };
-    s.append(cnt, list, save); paint();
+    s.append(row, hint, cnt, list, save); paint();
   }, { back, backLabel: "Game" });
 }
 
@@ -1759,7 +1796,7 @@ function gamePhotoSection(s, g, redraw) {
   const save = (photos, cardPhoto, msg, sizes = {}) => {
     const changed = cardPhoto !== card, photoSize = {};
     photos.forEach((id) => { const n = sizes[id] || (g.photoSize && g.photoSize[id]); if (n) photoSize[id] = n; });
-    saveGame({ ...g, photos, cardPhoto: cardPhoto || null, photoSize, photoAt: cardPhoto ? (changed ? Date.now() : g.photoAt) : null });
+    saveGame({ ...latest(g), photos, cardPhoto: cardPhoto || null, photoSize, photoAt: cardPhoto ? (changed ? Date.now() : g.photoAt) : null });
     queueShare(); reopen(); if (msg) toast(msg, false);
   };
   if (ids.length) {
@@ -1822,7 +1859,7 @@ function pickGamePhotos(g, done) {
         put("gamePhotos", id, { photo: ph }); photoDocCache[id] = ph; added.push(id); photoSize[id] = ph.length;
       }
       const all = [...ids, ...added], card = cardPhotoId(g) || all[0];
-      saveGame({ ...g, photos: all, cardPhoto: card, photoSize, photoAt: card === cardPhotoId(g) && g.photoAt ? g.photoAt : Date.now() });
+      saveGame({ ...latest(g), photos: all, cardPhoto: card, photoSize, photoAt: card === cardPhotoId(g) && g.photoAt ? g.photoAt : Date.now() });
       queueShare(); renderSpaceWarn();
       toast(added.length > 1 ? `${added.length} photos added` : "Photo added", false);
       if (done) done(added.length);
@@ -2069,8 +2106,9 @@ function lockForOverlay(ov) {
 // slides, with up to 3 of the game's photos (the first picked is the main photo). Drawing is in
 // js/article.js. Works on the son's card too. Nothing is saved.
 async function openRecapShare(g) {
+  g = latest(g);
   const r = g.recap; if (!r) return;
-  const p = S.profile || {}, b = gameStats(g), cv = cardVals(g);
+  const p = S.profile || {};
   const ids = photoIds(g), main = cardPhotoId(g);
   let picked = [main, ...ids.filter((id) => id !== main)].filter(Boolean).slice(0, 3), mode = "article", out = [];
   // Photos are shown whole unless "Fill the box" is on; then each is cropped around the spot tapped
@@ -2085,13 +2123,15 @@ async function openRecapShare(g) {
     dateLine: `${fmtLong(g.date)} · ${g.opp}`.toUpperCase(), score: hasScore(g) && !g.scoreOff ? scoreText(g) : "",
     season: SEASON_LABEL, team: TEAM_NAME.toUpperCase(), teamShort: "BREARLEY BEARS",
     player: (p.name || "Mark Ward Jr.").toUpperCase(), number: p.number || "—", position: (p.position || "Point Guard").toUpperCase(),
-    stats: [["PTS", b.pts ?? "—"], ...cardPick(g).keys.map((k) => [CARD_STATS[k][0], cardShow(k, cv[k])])],
-    photos: [],
+    stats: [], photos: [],
   };
+  // The stat strip follows the game's card stats (Game card stats on the game page), read fresh each time.
+  const cardStrip = () => { const gg = latest(g), cv = cardVals(gg); return [["PTS", gameStats(gg).pts ?? "—"], ...cardPick(gg).keys.map((k) => [CARD_STATS[k][0], cardShow(k, cv[k])])]; };
   const draw = async () => {
     try { await document.fonts.ready; } catch {}
     const loaded = await Promise.all(picked.map(async (id) => ({ id, img: await loadImg(thumbs[id]) })));
     const ok = loaded.filter((x) => x.img);
+    a.stats = cardStrip();
     a.photos = ok.map((x) => x.img); a.fill = fill; a.focus = ok.map((x) => focus[x.id] || null);
     // The credit shows only under photos with no caption.
     a.caps = ok.map((x) => { const t = (caps[x.id] || "").trim(); return { text: t, credit: t ? "" : PHOTO_CREDIT }; });
@@ -2504,7 +2544,7 @@ function recapView(s, g, reopen) {
   if (VIEW_KEY) return;
   const acts = el("div", "mlist");
   acts.append(btn("ghost", "Replace (import a new recap)", () => openImport(reopen, "Game")));
-  acts.append(armed(btn("ghost danger", "Delete this recap"), "Tap again to delete the recap", () => { saveGame({ ...g, recap: null }); queueShare(); reopen(); toast("Recap deleted", false); }));
+  acts.append(armed(btn("ghost danger", "Delete this recap"), "Tap again to delete the recap", () => { saveGame({ ...latest(g), recap: null }); queueShare(); reopen(); toast("Recap deleted", false); }));
   s.append(acts);
 }
 
