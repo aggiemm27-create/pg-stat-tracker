@@ -2066,6 +2066,7 @@ async function openRecapShare(g) {
   // Photos are shown whole unless "Fill the box" is on; then each is cropped around the spot tapped
   // (saved on the game as photoFocus so it's remembered; on the son's card only for this visit).
   let fill = false; const focus = { ...(g.photoFocus || {}) };
+  const caps = { ...(g.photoCaptions || {}) }; // captions typed here save to the game (same as the game page)
   const ov = el("div", "pc-ovl ra-ovl", `<p class="pc-ovl-msg">Making the article…</p>`); document.body.append(ov);
   const close = () => ov.remove();
   const thumbs = {}; await Promise.all(ids.map(async (id) => (thumbs[id] = await getPhotoDoc(id))));
@@ -2082,8 +2083,7 @@ async function openRecapShare(g) {
     const loaded = await Promise.all(picked.map(async (id) => ({ id, img: await loadImg(thumbs[id]) })));
     const ok = loaded.filter((x) => x.img);
     a.photos = ok.map((x) => x.img); a.fill = fill; a.focus = ok.map((x) => focus[x.id] || null);
-    const capsNow = (S.games.find((z) => z.id === g.id) || g).photoCaptions || {};
-    a.caps = ok.map((x) => ({ text: (capsNow[x.id] || "").trim(), credit: PHOTO_CREDIT }));
+    a.caps = ok.map((x) => ({ text: (caps[x.id] || "").trim(), credit: PHOTO_CREDIT }));
     try { out = mode === "article" ? [drawArticle(a)] : drawSlides(a); }
     catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the article.</p>`; setTimeout(close, 1500); return; }
     const pics = ids.length ? `<p class="pc-ovl-msg">Photos: tap to pick up to 3. Number 1 is the main photo.</p><div class="ra-pics">${ids.map((id) => {
@@ -2091,10 +2091,18 @@ async function openRecapShare(g) {
     const fit = picked.length ? `<div class="pc-ovl-seg seg"><button type="button" data-f="0" aria-pressed="${!fill}">Whole photos</button><button type="button" data-f="1" aria-pressed="${fill}">Fill the box</button></div>` +
       (fill ? `<p class="pc-ovl-msg">Tap each photo where you want it centered.</p><div class="ra-focus">${ok.map((x) => { const f = focus[x.id] || { x: 0.5, y: 0.5 };
         return `<button type="button" class="ra-fbox" data-id="${esc(x.id)}" aria-label="Set the center of this photo"><img src="${esc(thumbs[x.id] || "")}" alt=""><i style="left:${f.x * 100}%;top:${f.y * 100}%"></i></button>`; }).join("")}</div>` : "") : "";
-    ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="article" aria-pressed="${mode === "article"}">Article</button><button type="button" data-m="slides" aria-pressed="${mode === "slides"}">Instagram slides</button></div>${pics}${fit}
+    const capEd = !VIEW_KEY && ok.length ? `<p class="pc-ovl-msg">Captions (they save to the game). Blank shows "${PHOTO_CREDIT}" only.</p><div class="ra-caps">${ok.map((x, i) =>
+      `<div class="ra-cap"><img src="${esc(thumbs[x.id] || "")}" alt=""><textarea rows="2" data-id="${esc(x.id)}" aria-label="Caption for photo ${i + 1}" placeholder="Caption for photo ${i + 1}">${esc(caps[x.id] || "")}</textarea></div>`).join("")}</div>` : "";
+    ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="article" aria-pressed="${mode === "article"}">Article</button><button type="button" data-m="slides" aria-pressed="${mode === "slides"}">Instagram slides</button></div>${pics}${capEd}${fit}
       <div class="ra-prev">${out.map((c, i) => `<img class="pc-tc ra-img" src="${c.toDataURL("image/jpeg", 0.9)}" alt="${mode === "article" ? "Recap article" : `Slide ${i + 1}`}">`).join("")}</div>
       <div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">${mode === "article" ? "Share image" : "Share 3 slides"}</button></div><p class="pc-ovl-msg ra-msg"></p>`;
     ov.querySelectorAll("[data-m]").forEach((x) => (x.onclick = () => { if (mode !== x.dataset.m) { mode = x.dataset.m; draw(); } }));
+    ov.querySelectorAll(".ra-cap textarea").forEach((t) => (t.onchange = () => {
+      const id = t.dataset.id, v = t.value.trim(); if (v) caps[id] = v; else delete caps[id];
+      const cur = S.games.find((z) => z.id === g.id) || g, all = { ...(cur.photoCaptions || {}) };
+      if (v) all[id] = v; else delete all[id];
+      saveGame({ ...cur, photoCaptions: all }); queueShare(); draw();
+    }));
     ov.querySelectorAll("[data-f]").forEach((x) => (x.onclick = () => { const v = x.dataset.f === "1"; if (fill !== v) { fill = v; draw(); } }));
     ov.querySelectorAll(".ra-fbox").forEach((x) => (x.onclick = (e) => {
       const im = x.querySelector("img").getBoundingClientRect();
