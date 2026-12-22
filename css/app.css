@@ -465,3 +465,13 @@ tr[data-bd]{cursor:pointer}
 .bdp-sec h4+.ss-row{border-top:none}
 .bdp-q th,.bdp-q td{text-align:center!important}
 .bdp-q tr.p td{border-top:none;padding-top:0;font-size:.8rem;color:var(--muted)}
+
+/* Game card stats (Dec 21, 2026) */
+.cs-box{grid-template-columns:repeat(4,1fr);margin-bottom:10px}
+.cs-list{display:flex;flex-direction:column;gap:8px}
+.cs-opt{display:grid;grid-template-columns:minmax(0,1fr) auto 28px;gap:10px;align-items:center;text-align:left;background:var(--surface);border:2px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--fg);font:inherit}
+.cs-opt span{font-weight:700} .cs-opt small{display:block;font-weight:400;color:var(--muted);font-size:.8rem}
+.cs-opt b{font-family:var(--display);font-size:1.4rem;font-variant-numeric:tabular-nums}
+.cs-opt i{font-style:normal;font-weight:800;color:var(--on-gold);background:var(--gold);border-radius:50%;width:26px;height:26px;display:grid;place-items:center}
+.cs-opt:not(.on) i{background:none}
+.cs-opt.on{border-color:var(--gold)}
