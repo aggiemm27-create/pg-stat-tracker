@@ -402,8 +402,6 @@ canvas.chart{cursor:default}
 .pc-strip2{grid-template-columns:1fr 1fr;border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
 .rc-seg{margin-bottom:12px}
 .rc-none{font-size:1rem}
-.rc-how{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:6px 0 12px}
-.rc-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:.92rem}
 .rc-art{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 16px 8px;margin-bottom:12px;line-height:1.5}
 .rc-art h2{font-family:var(--display);font-size:1.7rem;line-height:1.05;margin:0 0 6px}
 .rc-art .rc-sub{color:var(--muted);font-weight:600;margin:0 0 12px}

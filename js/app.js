@@ -2345,14 +2345,12 @@ async function startViewer() {
 // dad's only), newest first, earlier ones kept as History.
 // ---------------------------------------------------------------------------
 const latestBreakdown = () => S.breakdowns.slice().sort((a, b) => (b.added || 0) - (a.added || 0))[0] || null;
-const IMPORT_STEPS = `<ol class="rc-steps"><li>In the app: Game Log → <b>Export stats for Claude</b>.</li><li>Attach that file in a Claude chat in your basketball project and ask for recaps or a Player Breakdown.</li><li>Claude sends a small file. Tap it, then Share → <b>Save to Files</b>.</li><li>Tap <b>Import from Claude</b> → <b>Import from file</b> and pick it.</li></ol>`;
 
 function recapView(s, g, reopen) {
   const r = g.recap;
   if (!r) {
     s.append(el("p", "help rc-none", "No recap yet for this game."));
     if (VIEW_KEY) return;
-    s.append(el("div", "rc-how", IMPORT_STEPS));
     s.append(btn("save", "Import from Claude", () => openImport(reopen, "Game")));
     return;
   }
@@ -2370,7 +2368,6 @@ let importBack = null, importBackLabel = "Home";
 function openImport(back, label) {
   if (back) { importBack = back; importBackLabel = label || "Back"; }
   openSheet("Import from Claude", "Recaps and Player Breakdowns", (s) => {
-    s.append(el("div", "rc-how", IMPORT_STEPS));
     const f = document.createElement("input"); f.type = "file"; f.accept = ".json,application/json,text/plain"; f.hidden = true; f.id = "imp-file";
     f.onchange = async () => { const file = f.files && f.files[0]; if (!file) return; runImport(await file.text(), out, file.name); f.value = ""; };
     s.append(f, btn("save", "Import from file", () => f.click()));
@@ -2439,8 +2436,7 @@ function openBreakdown(id = null, back, label) {
   openSheet("Player Breakdown", cur ? (cur === list[0] ? "Strengths and what to work on" : `Earlier breakdown · ${fmtLong(cur.written || todayStr())}`) : "Strengths and what to work on", (s) => {
     if (!cur) {
       s.append(el("p", "help", "No breakdown yet. Claude writes it from his stats: profile, strengths, tendencies, areas to develop, how defenses will play him, and practice focus. It gets more useful after 4 or 5 games."));
-      s.append(el("div", "rc-how", IMPORT_STEPS));
-      s.append(btn("ghost", "Export stats for Claude", exportCSV));
+        s.append(btn("ghost", "Export stats for Claude", exportCSV));
       s.append(btn("save", "Import from Claude", () => openImport(() => openBreakdown(), "Player Breakdown")));
       return;
     }
