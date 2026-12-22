@@ -2639,9 +2639,9 @@ function runImportInner(text, out, fileName = "") {
   if (parts.length) toast(`Imported ${parts.join(" and ")}`, false);
 }
 
-// Recaps list on the Player Breakdown page: every game with a recap, newest first; tap opens its Recap tab.
+// Recaps list on the Player Breakdown page: every game with a recap, earliest game first; tap opens its Recap tab.
 function recapList(s) {
-  const games = S.games.filter((g) => g.recap && !g.test).sort((a, b) => byDate(b, a));
+  const games = S.games.filter((g) => g.recap && !g.test).sort(byDate);
   s.append(el("div", "secttl", `Recaps (${games.length})`));
   if (!games.length) { s.append(el("p", "help", "No recaps yet.")); return; }
   const l = el("div", "mlist");
