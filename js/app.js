@@ -2505,8 +2505,13 @@ function openBreakdown(id = null, back, label) {
       return;
     }
     const head = [p.position || "Point Guard", TEAM_NAME, p.grade, cur.gamesCovered ? `Based on ${cur.gamesCovered} game${cur.gamesCovered === 1 ? "" : "s"}` : "", `Updated ${fmtLong(cur.written || todayStr())}`].filter(Boolean).join(" · ");
-    s.append(el("article", "rc-art bd-art", `<p class="bd-headline">${esc(head)}</p>` +
-      (cur.sections || []).map((x) => (Array.isArray(x) ? x : [x.h, x.t])).map(([h, t]) => `<h3>${esc(h)}</h3><p>${esc(t)}</p>`).join("") + (cur.note ? `<p class="bd-note">${esc(cur.note)}</p>` : "")));
+    // Each section is a tappable bar that opens to its paragraph (closed by default; open ones remembered on this phone).
+    s.append(el("p", "bd-headline", esc(head)));
+    const wrap = el("div", "bd-cols", (cur.sections || []).map((x) => (Array.isArray(x) ? x : [x.h, x.t]))
+      .map(([h, t]) => colCard("bd:" + h, esc(h), "", `<p class="bd-p">${esc(t)}</p>`)).join(""));
+    s.append(colAllBar(wrap), wrap);
+    wireCols(wrap);
+    if (cur.note) s.append(el("p", "bd-note", esc(cur.note)));
     if (cur !== list[0]) s.append(btn("ghost", "Back to the newest breakdown", () => openBreakdown()));
     s.append(btn("ghost", "Export stats for Claude", exportCSV));
     s.append(btn("save", "Import new breakdown", () => openImport(() => openBreakdown(), "Player Breakdown")));
