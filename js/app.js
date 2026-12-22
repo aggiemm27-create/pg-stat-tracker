@@ -11,7 +11,7 @@ import {
 } from "./data.js";
 import { computeSeason } from "./season.js";
 import { breakdown } from "./breakdown.js";
-import { drawArticle, drawSlides } from "./article.js";
+import { drawArticle, drawSlides, drawBreakdown } from "./article.js";
 
 // This season's team level (shown on Home and Season Stats).
 const SEASON_LABEL = "2026–27 JV";
@@ -2043,6 +2043,9 @@ async function openRecapShare(g) {
   const p = S.profile || {}, b = gameStats(g), cv = cardVals(g);
   const ids = photoIds(g), main = cardPhotoId(g);
   let picked = [main, ...ids.filter((id) => id !== main)].filter(Boolean).slice(0, 3), mode = "article", out = [];
+  // Photos are shown whole unless "Fill the box" is on; then each is cropped around the spot tapped
+  // (saved on the game as photoFocus so it's remembered; on the son's card only for this visit).
+  let fill = false; const focus = { ...(g.photoFocus || {}) };
   const ov = el("div", "pc-ovl ra-ovl", `<p class="pc-ovl-msg">Making the article…</p>`); document.body.append(ov);
   const close = () => ov.remove();
   const thumbs = {}; await Promise.all(ids.map(async (id) => (thumbs[id] = await getPhotoDoc(id))));
@@ -2056,15 +2059,28 @@ async function openRecapShare(g) {
   };
   const draw = async () => {
     try { await document.fonts.ready; } catch {}
-    a.photos = (await Promise.all(picked.map((id) => loadImg(thumbs[id])))).filter(Boolean);
+    const loaded = await Promise.all(picked.map(async (id) => ({ id, img: await loadImg(thumbs[id]) })));
+    const ok = loaded.filter((x) => x.img);
+    a.photos = ok.map((x) => x.img); a.fill = fill; a.focus = ok.map((x) => focus[x.id] || null);
     try { out = mode === "article" ? [drawArticle(a)] : drawSlides(a); }
     catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the article.</p>`; setTimeout(close, 1500); return; }
     const pics = ids.length ? `<p class="pc-ovl-msg">Photos: tap to pick up to 3. Number 1 is the main photo.</p><div class="ra-pics">${ids.map((id) => {
       const n = picked.indexOf(id); return `<button type="button" class="ra-pic${n >= 0 ? " on" : ""}" data-id="${esc(id)}" aria-pressed="${n >= 0}" aria-label="Photo${n >= 0 ? `, number ${n + 1}` : ""}"><img src="${esc(thumbs[id] || "")}" alt="">${n >= 0 ? `<i>${n + 1}</i>` : ""}</button>`; }).join("")}</div>` : `<p class="pc-ovl-msg">Add game photos on the game page to put them in the article.</p>`;
-    ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="article" aria-pressed="${mode === "article"}">Article</button><button type="button" data-m="slides" aria-pressed="${mode === "slides"}">Instagram slides</button></div>${pics}
+    const fit = picked.length ? `<div class="pc-ovl-seg seg"><button type="button" data-f="0" aria-pressed="${!fill}">Whole photos</button><button type="button" data-f="1" aria-pressed="${fill}">Fill the box</button></div>` +
+      (fill ? `<p class="pc-ovl-msg">Tap each photo where you want it centered.</p><div class="ra-focus">${ok.map((x) => { const f = focus[x.id] || { x: 0.5, y: 0.5 };
+        return `<button type="button" class="ra-fbox" data-id="${esc(x.id)}" aria-label="Set the center of this photo"><img src="${esc(thumbs[x.id] || "")}" alt=""><i style="left:${f.x * 100}%;top:${f.y * 100}%"></i></button>`; }).join("")}</div>` : "") : "";
+    ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="article" aria-pressed="${mode === "article"}">Article</button><button type="button" data-m="slides" aria-pressed="${mode === "slides"}">Instagram slides</button></div>${pics}${fit}
       <div class="ra-prev">${out.map((c, i) => `<img class="pc-tc ra-img" src="${c.toDataURL("image/jpeg", 0.9)}" alt="${mode === "article" ? "Recap article" : `Slide ${i + 1}`}">`).join("")}</div>
       <div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">${mode === "article" ? "Share image" : "Share 3 slides"}</button></div><p class="pc-ovl-msg ra-msg"></p>`;
     ov.querySelectorAll("[data-m]").forEach((x) => (x.onclick = () => { if (mode !== x.dataset.m) { mode = x.dataset.m; draw(); } }));
+    ov.querySelectorAll("[data-f]").forEach((x) => (x.onclick = () => { const v = x.dataset.f === "1"; if (fill !== v) { fill = v; draw(); } }));
+    ov.querySelectorAll(".ra-fbox").forEach((x) => (x.onclick = (e) => {
+      const im = x.querySelector("img").getBoundingClientRect();
+      const fx = Math.min(1, Math.max(0, (e.clientX - im.left) / im.width)), fy = Math.min(1, Math.max(0, (e.clientY - im.top) / im.height));
+      focus[x.dataset.id] = { x: Math.round(fx * 100) / 100, y: Math.round(fy * 100) / 100 };
+      if (!VIEW_KEY) { const cur = S.games.find((z) => z.id === g.id) || g; saveGame({ ...cur, photoFocus: { ...focus } }); queueShare(); }
+      draw();
+    }));
     ov.querySelectorAll(".ra-pic").forEach((x) => (x.onclick = () => {
       const id = x.dataset.id;
       if (picked.includes(id)) picked = picked.filter((y) => y !== id);
@@ -2084,6 +2100,41 @@ async function openRecapShare(g) {
     };
   };
   draw();
+}
+
+// Share the Player Breakdown as one tall image in the recap's newspaper look (text it, or Print
+// from the share sheet). His Player Card photo at the top and the season strip (PPG, APG, RPG, FG%).
+async function openBreakdownShare(bd) {
+  const p = S.profile || {}, games = countedGames(), box = games.map((g) => gameStats(g));
+  const avg = (k) => { const h = box.filter((x) => x[k] != null); return h.length ? (h.reduce((n, x) => n + x[k], 0) / h.length).toFixed(1) : "—"; };
+  const fg = box.filter((x) => x.fga), fgm = fg.reduce((n, x) => n + x.fgm, 0), fga = fg.reduce((n, x) => n + x.fga, 0);
+  const ov = el("div", "pc-ovl ra-ovl", `<p class="pc-ovl-msg">Making the image…</p>`); document.body.append(ov);
+  const close = () => ov.remove();
+  try { await document.fonts.ready; } catch {}
+  const photo = await loadImg(p.cutout || p.photo || null);
+  const head = [p.position || "Point Guard", TEAM_NAME, p.grade, bd.gamesCovered ? `Based on ${bd.gamesCovered} game${bd.gamesCovered === 1 ? "" : "s"}` : "", `Updated ${fmtLong(bd.written || todayStr())}`].filter(Boolean).join(" · ");
+  let c;
+  try {
+    c = drawBreakdown({
+      player: (p.name || "Mark Ward Jr.").toUpperCase(), number: p.number || "—", position: (p.position || "Point Guard").toUpperCase(),
+      meta: head, season: SEASON_LABEL, team: TEAM_NAME.toUpperCase(), teamShort: "BREARLEY BEARS",
+      stats: [["PPG", avg("pts")], ["APG", avg("ast")], ["RPG", avg("reb")], ["FG%", fga ? ((100 * fgm) / fga).toFixed(1) : "—"]],
+      photo, round: !p.cutout,
+      sections: (bd.sections || []).map((x) => (Array.isArray(x) ? x : [x.h, x.t])), note: bd.note || "",
+    });
+  } catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the image.</p>`; setTimeout(close, 1500); return; }
+  ov.innerHTML = `<img class="pc-tc ra-img" src="${c.toDataURL("image/jpeg", 0.9)}" alt="Player Breakdown">
+    <div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">Share image</button></div>
+    <p class="pc-ovl-msg ra-msg">To print it, tap Share image, then Print.</p>`;
+  ov.querySelector(".cl").onclick = close;
+  ov.querySelector(".sh").onclick = async () => {
+    const msg = ov.querySelector(".ra-msg");
+    try {
+      const file = await new Promise((ok) => c.toBlob((bl) => ok(new File([bl], `${(p.name || "player").replace(/[^\w]+/g, "-")}-player-breakdown.jpg`, { type: "image/jpeg" })), "image/jpeg", 0.92));
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+      else msg.textContent = "Press and hold the image, then choose Save or Share.";
+    } catch (e) { if (e && e.name !== "AbortError") msg.textContent = "Press and hold the image, then choose Save or Share."; }
+  };
 }
 
 // Animated season card: the same opening animation as the Player Card (fade in, slow gold sweep, change to the
@@ -2277,7 +2328,7 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap", "cardMine", "cardClaude"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap", "cardMine", "cardClaude", "photoFocus"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
@@ -2513,6 +2564,7 @@ function openBreakdown(id = null, back, label) {
     wireCols(wrap);
     if (cur.note) s.append(el("p", "bd-note", esc(cur.note)));
     if (cur !== list[0]) s.append(btn("ghost", "Back to the newest breakdown", () => openBreakdown()));
+    s.append(btn("ghost", "Share breakdown (text or print)", () => openBreakdownShare(cur)));
     s.append(btn("ghost", "Export stats for Claude", exportCSV));
     s.append(btn("save", "Import new breakdown", () => openImport(() => openBreakdown(), "Player Breakdown")));
     recapList(s);

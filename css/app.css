@@ -491,3 +491,7 @@ tr[data-bd]{cursor:pointer}
 .bd-cols{display:flex;flex-direction:column;gap:10px}
 .bd-p{margin:0;line-height:1.5}
 .bd-cols .col-h small:empty{display:none}
+.ra-focus{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-items:flex-start;width:min(340px,90vw)}
+.ra-fbox{position:relative;width:100px;padding:0;border:2px solid rgba(255,255,255,.3);border-radius:8px;background:none;line-height:0;overflow:hidden}
+.ra-fbox img{width:100%;height:auto;display:block}
+.ra-fbox i{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:3px solid var(--gold);background:rgba(11,42,91,.6);box-shadow:0 0 0 2px rgba(0,0,0,.4)}
