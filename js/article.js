@@ -166,6 +166,7 @@ export function drawArticle(a) {
 
 // ---- Three square Instagram slides ------------------------------------------
 export function drawSlides(a) {
+  a = { ...a, caps: [] }; // no captions or photo credits on the Instagram slides (Mark, Dec 21)
   const S = 1080, P = 40;
   const head = (x, title, right, onNavy) => {
     x.fillStyle = NAVY; x.fillRect(0, 0, S, 100); x.fillStyle = GOLD; x.fillRect(0, 100, S, 10);
