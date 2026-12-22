@@ -11,6 +11,7 @@
 //   photos: [Image, ...]  (0–3; the first is the main photo)
 //   fill: false = show each photo whole (default); true = fill the box, cropped around
 //   focus: [{x, y}, ...]  (0–1 each, per photo; where to center the crop when filling)
+//   caps: [{ text, credit }, ...]  (per photo: caption, may be empty, and the photo credit line)
 // }
 
 const NAVY = "#0b2a5b", GOLD = "#f2b705", INK = "#14213d", MUTED = "#4a5a78", LIGHT = "#a9bbdb", RULE = "#d5dbe6";
@@ -50,6 +51,25 @@ const boxH = (a, i, w, fillRatio, min, max) => {
   const img = a.photos[i]; if (!img) return 0;
   return Math.round(a.fill ? w * fillRatio : w * Math.min(max, Math.max(min, img.height / img.width)));
 };
+// Newspaper caption under a photo: the caption in italics, then the credit in small capitals.
+// With draw=false it only measures. Returns the height used.
+function caption(x, cap, bx, by, bw, size, draw = true, light = false) {
+  if (!cap || (!cap.text && !cap.credit)) return 0;
+  let y = by;
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  if (cap.text) {
+    x.font = `italic 400 ${size}px ${B}`;
+    const lines = wrap(x, cap.text, bw).slice(0, 4);
+    lines.forEach((l) => { if (draw) { x.fillStyle = light ? "#e6ecf7" : INK; x.fillText(l, bx, y + size); } y += size * 1.3; });
+  }
+  if (cap.credit) {
+    const f = Math.round(size * 0.78); x.font = `700 ${f}px ${B}`;
+    if (draw) { x.fillStyle = light ? LIGHT : MUTED; x.fillText(cap.credit.toUpperCase(), bx, y + f + 2); }
+    y += f * 1.5;
+  }
+  return Math.ceil(y - by);
+}
+const capOf = (a, i) => (a.caps || [])[i] || null;
 function rr(x, X, Y, w, h, r) {
   x.beginPath();
   if (!r) { x.rect(X, Y, w, h); return; }
@@ -94,7 +114,11 @@ export function drawArticle(a) {
     if (i === 3 && a.photos[2]) blocks.push({ pi: 2 });
   });
   [1, 2].forEach((pi) => { if (a.photos[pi] && !blocks.some((b) => b.pi === pi)) blocks.push({ pi }); });
-  blocks.forEach((b) => (b.h = b.pi ? boxH(a, b.pi, COL, 3 / 4, 0.5, 1.3) : b.lines.length * LH));
+  blocks.forEach((b) => {
+    if (!b.pi) { b.h = b.lines.length * LH; return; }
+    b.ph = boxH(a, b.pi, COL, 3 / 4, 0.5, 1.3); b.ch = caption(m, capOf(a, b.pi), 0, 0, COL, 23, false);
+    b.h = b.ph + (b.ch ? 10 + b.ch : 0);
+  });
   // Split the blocks into two columns of about the same height.
   const colH = (list) => list.reduce((n, b) => n + b.h, 0) + Math.max(0, list.length - 1) * PGAP;
   let split = blocks.length, best = Infinity;
@@ -103,8 +127,8 @@ export function drawArticle(a) {
     if (h < best) { best = h; split = k; }
   }
   const cols = [blocks.slice(0, split), blocks.slice(split)];
-  const MAST = 132, DATE = 60, mainH = boxH(a, 0, CW, 10 / 16, 0.5, 1.2), STRIP = 132, FOOT = 80;
-  const H = MAST + DATE + 40 + hl.length * 98 + (sub.length ? 14 + sub.length * 46 : 0) + (mainH ? 32 + mainH : 0) + 28 + STRIP + 40 + best + 48 + FOOT;
+  const MAST = 132, DATE = 60, mainH = boxH(a, 0, CW, 10 / 16, 0.5, 1.2), mainCap = mainH ? caption(m, capOf(a, 0), 0, 0, CW, 24, false) : 0, STRIP = 132, FOOT = 80;
+  const H = MAST + DATE + 40 + hl.length * 98 + (sub.length ? 14 + sub.length * 46 : 0) + (mainH ? 32 + mainH + (mainCap ? 12 + mainCap : 0) : 0) + 28 + STRIP + 40 + best + 48 + FOOT;
 
   const c = canvas(W, H), x = c.getContext("2d");
   x.fillStyle = "#ffffff"; x.fillRect(0, 0, W, H);
@@ -123,14 +147,14 @@ export function drawArticle(a) {
   hl.forEach((l) => { x.fillText(l, P, y + 80); y += 98; });
   if (sub.length) { y += 14; x.fillStyle = MUTED; x.font = `italic 400 34px ${B}`; sub.forEach((l) => { x.fillText(l, P, y + 34); y += 46; }); }
   // Main photo
-  if (mainH) { y += 32; place(x, a, 0, P, y, CW, mainH); y += mainH; }
+  if (mainH) { y += 32; place(x, a, 0, P, y, CW, mainH); y += mainH; if (mainCap) { y += 12; caption(x, capOf(a, 0), P, y, CW, 24); y += mainCap; } }
   // Stat strip
   y += 28; statStrip(x, a, P, y, CW, STRIP); y += STRIP + 40;
   // Two columns of story and photos
   cols.forEach((list, ci) => {
     let cy = y; const cx = P + ci * (COL + GUT);
     list.forEach((b) => {
-      if (b.pi) place(x, a, b.pi, cx, cy, COL, b.h);
+      if (b.pi) { place(x, a, b.pi, cx, cy, COL, b.ph); if (b.ch) caption(x, capOf(a, b.pi), cx, cy + b.ph + 10, COL, 23); }
       else { x.fillStyle = INK; x.font = `400 29px ${B}`; x.textAlign = "left"; b.lines.forEach((l, i) => x.fillText(l, cx, cy + 30 + i * LH)); }
       cy += b.h + PGAP;
     });
@@ -156,7 +180,11 @@ export function drawSlides(a) {
   do { x1.font = `800 ${f}px ${D}`; hl = wrap(x1, a.headline, S - 2 * P); if (hl.length <= 3) break; f -= 4; } while (f > 48);
   const lh = Math.round(f * 0.98), textH = hl.length * lh + 30 + 60;
   const photoTop = 110, photoH = S - photoTop - textH;
-  if (a.photos[0]) place(x1, a, 0, 0, photoTop, S, photoH);
+  if (a.photos[0]) {
+    place(x1, a, 0, 0, photoTop, S, photoH);
+    const ch = caption(x1, capOf(a, 0), 0, 0, S - 2 * P, 24, false);
+    if (ch) { x1.fillStyle = "rgba(11,42,91,.82)"; x1.fillRect(0, photoTop + photoH - ch - 24, S, ch + 24); caption(x1, capOf(a, 0), P, photoTop + photoH - ch - 12, S - 2 * P, 24, true, true); }
+  }
   else { x1.fillStyle = NAVY; x1.fillRect(0, photoTop, S, photoH); x1.fillStyle = GOLD; x1.textAlign = "center"; x1.textBaseline = "middle"; x1.font = `800 ${Math.round(photoH * 0.55)}px ${D}`; x1.fillText(`#${a.number}`, S / 2, photoTop + photoH / 2); }
   let y = photoTop + photoH + 30;
   x1.textBaseline = "alphabetic"; x1.textAlign = "left"; x1.fillStyle = NAVY; x1.font = `800 ${f}px ${D}`;
@@ -184,9 +212,15 @@ export function drawSlides(a) {
   head(x3, "BY THE NUMBERS", "3 / 3");
   const extra = a.photos.slice(1, 3), FOOT = 80, STRIP = extra.length ? 170 : 260;
   y = 110 + P;
-  if (extra.length === 2) { const w = (S - 2 * P - 20) / 2; [1, 2].forEach((pi, i) => place(x3, a, pi, P + i * (w + 20), y, w, w, 20, "#123a7a")); y += w; }
-  else if (extra.length === 1) { const h = Math.round((S - 2 * P) * 10 / 16); place(x3, a, 1, P, y, S - 2 * P, h, 20, "#123a7a"); y += h; }
-  const stripY = extra.length ? y + 40 : (S - FOOT + 110 - STRIP) / 2;
+  if (extra.length === 2) {
+    const w = (S - 2 * P - 20) / 2, chs = [1, 2].map((pi) => caption(x3, capOf(a, pi), 0, 0, w, 21, false)), side = Math.min(w, S - 80 - 110 - P - 30 - 170 - 30 - Math.max(...chs) - 12);
+    [1, 2].forEach((pi, i) => { const bx = P + i * (w + 20); place(x3, a, pi, bx, y, w, side, 20, "#123a7a"); caption(x3, capOf(a, pi), bx, y + side + 12, w, 21, true, true); });
+    y += side + (Math.max(...chs) ? 12 + Math.max(...chs) : 0);
+  } else if (extra.length === 1) {
+    const ch = caption(x3, capOf(a, 1), 0, 0, S - 2 * P, 22, false), h = Math.min(Math.round((S - 2 * P) * 10 / 16), S - 80 - 110 - P - 30 - 170 - 30 - ch - 12);
+    place(x3, a, 1, P, y, S - 2 * P, h, 20, "#123a7a"); caption(x3, capOf(a, 1), P, y + h + 12, S - 2 * P, 22, true, true); y += h + (ch ? 12 + ch : 0);
+  }
+  const stripY = extra.length ? y + 30 : (S - FOOT + 110 - STRIP) / 2;
   statStrip(x3, a, P, stripY, S - 2 * P, STRIP, true);
   goldBar(x3, a, S - FOOT, S, FOOT, `${a.player} · #${a.number}`);
   return [c1, c2, c3];

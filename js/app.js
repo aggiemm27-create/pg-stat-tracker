@@ -1715,6 +1715,8 @@ function pcSplits(c) {
 // (time the card photo last changed) tells the rest of the app a card photo exists.
 // Games saved before galleries have photoAt only, with the photo in gamePhotos/<gameId>.
 const MAX_GAME_PHOTOS = 5;
+// Credit line under every photo in a shared recap (the photographer). Captions are per photo.
+const PHOTO_CREDIT = "Photo: Shayla Ward";
 const photoDocCache = {};
 function photoIds(g) { return g ? (g.photos || (g.photoAt ? [g.id] : [])) : []; }
 function cardPhotoId(g) { const ids = photoIds(g); return ids.includes(g && g.cardPhoto) ? g.cardPhoto : ids[0] || null; }
@@ -1762,7 +1764,7 @@ function gamePhotoSection(s, g, redraw) {
   };
   if (ids.length) {
     const grid = el("div", "gp-grid"), cap = `${oppShort(g)} · ${fmtShort(g.date)}`;
-    const items = ids.map((id) => ({ id, cap, load: () => getPhotoDoc(id) }));
+    const items = ids.map((id) => ({ id, cap: ((g.photoCaptions || {})[id] || "").trim() || cap, load: () => getPhotoDoc(id) }));
     const actions = VIEW_KEY ? null : (it) => [
       it.id !== card && { label: "★ Use on card", fn: () => save(ids, it.id, "Card photo changed") },
       it.id === card && { label: "★ Card photo", off: true },
@@ -1783,6 +1785,24 @@ function gamePhotoSection(s, g, redraw) {
     s.append(grid);
   }
   if (VIEW_KEY) return;
+  // Captions (Dec 21, 2026): paste the caption Claude writes under each photo. Blank = credit line only.
+  if (ids.length) {
+    s.append(el("div", "secttl", "Photo captions"));
+    const list = el("div", "gp-caps");
+    ids.forEach((id) => {
+      const row = el("div", "gp-cap"), th = el("div", "gp-cap-th", "");
+      getPhotoDoc(id).then((ph) => { if (ph) th.innerHTML = `<img src="${esc(ph)}" alt="">`; });
+      const ta = document.createElement("textarea"); ta.rows = 2; ta.placeholder = "Paste a caption (optional)"; ta.value = (g.photoCaptions || {})[id] || "";
+      ta.setAttribute("aria-label", "Caption for this photo");
+      ta.onchange = () => {
+        const cur = S.games.find((z) => z.id === g.id) || g, caps = { ...(cur.photoCaptions || {}) };
+        const v = ta.value.trim(); if (v) caps[id] = v; else delete caps[id];
+        saveGame({ ...cur, photoCaptions: caps }); queueShare(); toast(v ? "Caption saved" : "Caption cleared", false);
+      };
+      row.append(th, ta); list.append(row);
+    });
+    s.append(list, el("p", "help", `Shared recaps show each caption under its photo, with "${PHOTO_CREDIT}". A blank caption shows only that credit.`));
+  }
   if (ids.length < MAX_GAME_PHOTOS) { const a = btn("ghost", ids.length ? "Add more photos" : "Add photos", () => pickGamePhotos(g, reopen)); a.classList.add("gp-add"); s.append(a); }
   s.append(el("p", "help", ids.length ? "Tap a photo to see it big. ★ Use on card puts it on this game's share card." : "The starred photo goes on this game's share card. The season card keeps his cutout."));
 }
@@ -2062,6 +2082,8 @@ async function openRecapShare(g) {
     const loaded = await Promise.all(picked.map(async (id) => ({ id, img: await loadImg(thumbs[id]) })));
     const ok = loaded.filter((x) => x.img);
     a.photos = ok.map((x) => x.img); a.fill = fill; a.focus = ok.map((x) => focus[x.id] || null);
+    const capsNow = (S.games.find((z) => z.id === g.id) || g).photoCaptions || {};
+    a.caps = ok.map((x) => ({ text: (capsNow[x.id] || "").trim(), credit: PHOTO_CREDIT }));
     try { out = mode === "article" ? [drawArticle(a)] : drawSlides(a); }
     catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the article.</p>`; setTimeout(close, 1500); return; }
     const pics = ids.length ? `<p class="pc-ovl-msg">Photos: tap to pick up to 3. Number 1 is the main photo.</p><div class="ra-pics">${ids.map((id) => {
@@ -2328,7 +2350,7 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap", "cardMine", "cardClaude", "photoFocus"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap", "cardMine", "cardClaude", "photoFocus", "photoCaptions"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
