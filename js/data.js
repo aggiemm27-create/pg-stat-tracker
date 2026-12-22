@@ -89,7 +89,7 @@ export const SCHEDULE_2 = [
 
 // Used only if the database is ever completely empty (first setup).
 export const SEED_SCHEDULE = [
-  ["2026-12-17", "5:30 PM", "H", "vs Abraham Clark HS", "Game", "David Brearley HS"],
+  ["2026-12-17", "5:30 PM", "H", "vs Roselle", "Game", "David Brearley HS"],
   ...SCHEDULE_2.map(([d, t, ha, o, ty, f]) => [d, t, ha, o, ty, f || (ha === "H" ? "David Brearley HS" : o.replace(/^@ /, ""))]),
 ];
 
