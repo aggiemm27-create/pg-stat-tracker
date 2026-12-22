@@ -2376,17 +2376,28 @@ function openImport(back, label) {
     s.append(f, btn("save", "Import from file", () => f.click()));
     s.append(el("div", "secttl", "Or paste the text block"));
     const ta = document.createElement("textarea"); ta.className = "rc-paste"; ta.placeholder = "Paste the text block from Claude here"; ta.rows = 6;
-    s.append(ta, btn("ghost", "Import pasted text", () => { if (ta.value.trim()) runImport(ta.value, out); else toast("Paste the text block first.", false); }));
+    // Pasting the block imports it right away (on iPhone a tap on the button can be lost while the keyboard closes).
+    ta.addEventListener("paste", () => setTimeout(() => { if (/pg-stat-tracker/.test(ta.value) && ta.value.lastIndexOf("}") > 0) { ta.blur(); runImport(ta.value, out); } }, 60));
+    s.append(ta, btn("ghost", "Import pasted text", () => { ta.blur(); if (ta.value.trim()) runImport(ta.value, out); else toast("Paste the text block first.", false); }));
     const out = el("div", "rc-out"); s.append(out);
   }, { back: () => importBack(), backLabel: importBackLabel });
 }
 
 const normOpp = (o) => String(o || "").toLowerCase().replace(/^(vs\.?|@|at)\s+/, "").replace(/\s+(hs|high school)$/, "").replace(/[^a-z0-9]+/g, " ").trim();
+// Runs the import and always shows the result: a message at the top (toast) and the details
+// scrolled into view, so it can't be missed. Any unexpected error is shown instead of failing silently.
 function runImport(text, out) {
+  try { runImportInner(text, out); }
+  catch (e) { out.innerHTML = `<p class="rc-err">Import didn't work: ${esc(e && e.message ? e.message : e)}. Send Claude a screenshot of this.</p>`; }
+  if (out.querySelector(".rc-err") && !out.querySelector(".rc-ok")) toast("Import didn't work. See the message below.", false);
+  requestAnimationFrame(() => out.scrollIntoView({ block: "center", behavior: "smooth" }));
+}
+function runImportInner(text, out) {
   let d;
   try {
-    const t = String(text).replace(/```[a-z]*/gi, ""), a = t.indexOf("{"), b = t.lastIndexOf("}");
-    d = JSON.parse(t.slice(a, b + 1));
+    const t = String(text).replace(/```[a-z]*/gi, ""), a = t.indexOf("{"), b = t.lastIndexOf("}"), raw = t.slice(a, b + 1);
+    // Curly quotes (from copy/paste on a phone) are turned back into straight ones if the text won't read as is.
+    try { d = JSON.parse(raw); } catch { d = JSON.parse(raw.replace(/[\u201c\u201d\u201e\u2033]/g, '"').replace(/[\u2018\u2019]/g, "'")); }
   } catch (e) { out.innerHTML = `<p class="rc-err">That doesn't look like an import from Claude. Make sure you copied the whole text block, from the first { to the last }.</p>`; return; }
   if (!d || d.app !== "pg-stat-tracker") { out.innerHTML = `<p class="rc-err">This file isn't for PG Stats. Ask Claude for a PG Stats import (version 3).</p>`; return; }
   const placed = [], missed = [];
