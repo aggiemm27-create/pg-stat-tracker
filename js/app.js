@@ -2384,6 +2384,7 @@ function runImport(text, out, fileName = "") {
   if (out.querySelector(".rc-err") && !out.querySelector(".rc-done")) toast("Import didn't work. See the message below.", false);
   requestAnimationFrame(() => out.scrollIntoView({ block: "center", behavior: "smooth" }));
 }
+// Breakdown sections are saved as { h, t } objects: Firestore cannot store lists inside lists.
 function runImportInner(text, out, fileName = "") {
   const fileLine = fileName ? `<p class="rc-file">File: ${esc(fileName)}</p>` : "";
   let d;
@@ -2412,7 +2413,7 @@ function runImportInner(text, out, fileName = "") {
   let bdOK = false;
   const bd = d.breakdown;
   if (bd && Array.isArray(bd.sections) && bd.sections.length) {
-    const bid = `b${Date.now()}`, rec = { gamesCovered: bd.gamesCovered || null, throughDate: bd.throughDate || null, sections: bd.sections.map((x) => [String(x[0]), String(x[1])]), note: String(bd.note || ""), written: bd.written || todayStr(), added: Date.now() };
+    const bid = `b${Date.now()}`, rec = { gamesCovered: bd.gamesCovered || null, throughDate: bd.throughDate || null, sections: bd.sections.map((x) => ({ h: String(x[0]), t: String(x[1]) })), note: String(bd.note || ""), written: bd.written || todayStr(), added: Date.now() };
     put("breakdowns", bid, rec); S.breakdowns = [...S.breakdowns.filter((x) => x.id !== bid), { id: bid, ...rec }];
     bdOK = true;
   }
@@ -2452,7 +2453,7 @@ function openBreakdown(id = null, back, label) {
     }
     const head = [p.position || "Point Guard", TEAM_NAME, p.grade, cur.gamesCovered ? `Based on ${cur.gamesCovered} game${cur.gamesCovered === 1 ? "" : "s"}` : "", `Updated ${fmtLong(cur.written || todayStr())}`].filter(Boolean).join(" · ");
     s.append(el("article", "rc-art bd-art", `<p class="bd-headline">${esc(head)}</p>` +
-      (cur.sections || []).map(([h, t]) => `<h3>${esc(h)}</h3><p>${esc(t)}</p>`).join("") + (cur.note ? `<p class="bd-note">${esc(cur.note)}</p>` : "")));
+      (cur.sections || []).map((x) => (Array.isArray(x) ? x : [x.h, x.t])).map(([h, t]) => `<h3>${esc(h)}</h3><p>${esc(t)}</p>`).join("") + (cur.note ? `<p class="bd-note">${esc(cur.note)}</p>` : "")));
     if (cur !== list[0]) s.append(btn("ghost", "Back to the newest breakdown", () => openBreakdown()));
     s.append(btn("ghost", "Export stats for Claude", exportCSV));
     s.append(btn("save", "Import new breakdown", () => openImport(() => openBreakdown(), "Player Breakdown")));
