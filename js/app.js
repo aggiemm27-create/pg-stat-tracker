@@ -1226,10 +1226,10 @@ function openGame(gid, fromSched = false) {
     const del = armed(btn("ghost danger", "Delete this game's stats"), "Tap again to delete all stats for this game", () => {
       gamePlays(g.id).forEach(delPlay);
       saveGame({ ...g, status: "scheduled", trk: null, partial: false, sb: false, sbStats: null, score: null });
-      (fromSched === "home" ? home : fromSched === "season" ? openSeasonStats : fromSched === "card" ? backToCard : fromSched === "gallery" ? () => openGallery() : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
+      (fromSched === "home" ? home : fromSched === "breakdown" ? () => openBreakdown() : fromSched === "season" ? openSeasonStats : fromSched === "card" ? backToCard : fromSched === "gallery" ? () => openGallery() : fromSched ? openSchedule : openGames)(); toast("Stats deleted. The game is back on the schedule.", false);
     });
     del.style.marginTop = "auto"; s.append(del);
-  }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched === "season" ? { back: () => openSeasonStats(), backLabel: "Season Stats" }
+  }, fromSched === "home" ? { back: home, backLabel: "Home" } : fromSched === "breakdown" ? { back: () => openBreakdown(), backLabel: "Player Breakdown" } : fromSched === "season" ? { back: () => openSeasonStats(), backLabel: "Season Stats" }
     : fromSched === "card" ? { back: backToCard, backLabel: "Player Card" }
     : fromSched === "gallery" ? { back: () => openGallery(), backLabel: "Photo Gallery" }
     : fromSched ? { back: openSchedule, backLabel: "Schedule" } : { back: openGames, backLabel: "All games" });
@@ -2427,6 +2427,15 @@ function runImportInner(text, out, fileName = "") {
   if (parts.length) toast(`Imported ${parts.join(" and ")}`, false);
 }
 
+// Recaps list on the Player Breakdown page: every game with a recap, newest first; tap opens its Recap tab.
+function recapList(s) {
+  const games = S.games.filter((g) => g.recap && !g.test).sort((a, b) => byDate(b, a));
+  s.append(el("div", "secttl", `Recaps (${games.length})`));
+  if (!games.length) { s.append(el("p", "help", "No recaps yet.")); return; }
+  const l = el("div", "mlist");
+  games.forEach((g) => l.append(btn("ghost rc-li", `<b>${esc(fmtShort(g.date))} · ${esc(g.opp)}</b><span>${esc(g.recap.headline || "")}</span>`, () => { gpTab[g.id] = "recap"; openGame(g.id, "breakdown"); })));
+  s.append(l);
+}
 // Player Breakdown page: the newest one, or an earlier one from History.
 let bdBack = null, bdBackLabel = "Home";
 function openBreakdown(id = null, back, label) {
@@ -2438,6 +2447,7 @@ function openBreakdown(id = null, back, label) {
       s.append(el("p", "help", "No breakdown yet. Claude writes it from his stats: profile, strengths, tendencies, areas to develop, how defenses will play him, and practice focus. It gets more useful after 4 or 5 games."));
         s.append(btn("ghost", "Export stats for Claude", exportCSV));
       s.append(btn("save", "Import from Claude", () => openImport(() => openBreakdown(), "Player Breakdown")));
+      recapList(s);
       return;
     }
     const head = [p.position || "Point Guard", TEAM_NAME, p.grade, cur.gamesCovered ? `Based on ${cur.gamesCovered} game${cur.gamesCovered === 1 ? "" : "s"}` : "", `Updated ${fmtLong(cur.written || todayStr())}`].filter(Boolean).join(" · ");
@@ -2446,6 +2456,7 @@ function openBreakdown(id = null, back, label) {
     if (cur !== list[0]) s.append(btn("ghost", "Back to the newest breakdown", () => openBreakdown()));
     s.append(btn("ghost", "Export stats for Claude", exportCSV));
     s.append(btn("save", "Import new breakdown", () => openImport(() => openBreakdown(), "Player Breakdown")));
+    recapList(s);
     const older = list.filter((x) => x !== cur);
     if (older.length) {
       s.append(el("div", "secttl", `History (${list.length - 1})`));

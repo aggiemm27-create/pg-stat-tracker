@@ -476,3 +476,5 @@ tr[data-bd]{cursor:pointer}
 .rc-done b{display:block;font-size:1.05rem;color:var(--make)}
 .rc-done ul{margin:6px 0 0;padding-left:18px}
 .rc-file{margin:2px 0 0;font-size:.85rem;color:var(--muted);word-break:break-all}
+.rc-li{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px}
+.rc-li span{font-weight:400;font-size:.9rem;color:var(--muted)}
