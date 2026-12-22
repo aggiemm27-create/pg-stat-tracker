@@ -516,3 +516,5 @@ tr[data-bd]{cursor:pointer}
 .cs-arr{display:flex;justify-content:center;gap:4px;margin-top:4px}
 .cs-arr button{width:32px;height:32px;border:none;border-radius:8px;background:rgba(255,255,255,.14);color:#fff;font-size:1.1rem;font-weight:700;padding:0}
 .cs-arr button:disabled{opacity:.25}
+.ra-save{width:min(340px,88vw);min-height:46px;border-radius:12px;border:2px solid var(--gold);background:none;color:var(--gold);font-weight:700;font-size:1rem}
+.ra-save.done{border-color:rgba(255,255,255,.25);color:#dbe4f3}
