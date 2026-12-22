@@ -11,6 +11,7 @@ import {
 } from "./data.js";
 import { computeSeason } from "./season.js";
 import { breakdown } from "./breakdown.js";
+import { drawArticle, drawSlides } from "./article.js";
 
 // This season's team level (shown on Home and Season Stats).
 const SEASON_LABEL = "2026–27 JV";
@@ -2034,6 +2035,57 @@ async function openShareCard(gid = null) {
   draw();
 }
 
+// Share a recap as a news article (look "A · Sports page"): one tall image or three Instagram
+// slides, with up to 3 of the game's photos (the first picked is the main photo). Drawing is in
+// js/article.js. Works on the son's card too. Nothing is saved.
+async function openRecapShare(g) {
+  const r = g.recap; if (!r) return;
+  const p = S.profile || {}, b = gameStats(g), cv = cardVals(g);
+  const ids = photoIds(g), main = cardPhotoId(g);
+  let picked = [main, ...ids.filter((id) => id !== main)].filter(Boolean).slice(0, 3), mode = "article", out = [];
+  const ov = el("div", "pc-ovl ra-ovl", `<p class="pc-ovl-msg">Making the article…</p>`); document.body.append(ov);
+  const close = () => ov.remove();
+  const thumbs = {}; await Promise.all(ids.map(async (id) => (thumbs[id] = await getPhotoDoc(id))));
+  const a = {
+    headline: r.headline || "", subhead: r.subhead || "", paragraphs: r.paragraphs || [],
+    dateLine: `${fmtLong(g.date)} · ${g.opp}`.toUpperCase(), score: hasScore(g) && !g.scoreOff ? scoreText(g) : "",
+    season: SEASON_LABEL, team: TEAM_NAME.toUpperCase(), teamShort: "BREARLEY BEARS",
+    player: (p.name || "Mark Ward Jr.").toUpperCase(), number: p.number || "—", position: (p.position || "Point Guard").toUpperCase(),
+    stats: [["PTS", b.pts ?? "—"], ...cardPick(g).keys.map((k) => [CARD_STATS[k][0], cardShow(k, cv[k])])],
+    photos: [],
+  };
+  const draw = async () => {
+    try { await document.fonts.ready; } catch {}
+    a.photos = (await Promise.all(picked.map((id) => loadImg(thumbs[id])))).filter(Boolean);
+    try { out = mode === "article" ? [drawArticle(a)] : drawSlides(a); }
+    catch (e) { ov.innerHTML = `<p class="pc-ovl-msg">Couldn't make the article.</p>`; setTimeout(close, 1500); return; }
+    const pics = ids.length ? `<p class="pc-ovl-msg">Photos: tap to pick up to 3. Number 1 is the main photo.</p><div class="ra-pics">${ids.map((id) => {
+      const n = picked.indexOf(id); return `<button type="button" class="ra-pic${n >= 0 ? " on" : ""}" data-id="${esc(id)}" aria-pressed="${n >= 0}" aria-label="Photo${n >= 0 ? `, number ${n + 1}` : ""}"><img src="${esc(thumbs[id] || "")}" alt="">${n >= 0 ? `<i>${n + 1}</i>` : ""}</button>`; }).join("")}</div>` : `<p class="pc-ovl-msg">Add game photos on the game page to put them in the article.</p>`;
+    ov.innerHTML = `<div class="pc-ovl-seg seg"><button type="button" data-m="article" aria-pressed="${mode === "article"}">Article</button><button type="button" data-m="slides" aria-pressed="${mode === "slides"}">Instagram slides</button></div>${pics}
+      <div class="ra-prev">${out.map((c, i) => `<img class="pc-tc ra-img" src="${c.toDataURL("image/jpeg", 0.9)}" alt="${mode === "article" ? "Recap article" : `Slide ${i + 1}`}">`).join("")}</div>
+      <div class="pc-ovl-acts"><button type="button" class="cl">Close</button><button type="button" class="sh">${mode === "article" ? "Share image" : "Share 3 slides"}</button></div><p class="pc-ovl-msg ra-msg"></p>`;
+    ov.querySelectorAll("[data-m]").forEach((x) => (x.onclick = () => { if (mode !== x.dataset.m) { mode = x.dataset.m; draw(); } }));
+    ov.querySelectorAll(".ra-pic").forEach((x) => (x.onclick = () => {
+      const id = x.dataset.id;
+      if (picked.includes(id)) picked = picked.filter((y) => y !== id);
+      else if (picked.length < 3) picked.push(id);
+      else { ov.querySelector(".ra-msg").textContent = "Pick only 3. Tap one to remove it first."; return; }
+      draw();
+    }));
+    ov.querySelector(".cl").onclick = close;
+    ov.querySelector(".sh").onclick = async () => {
+      const msg = ov.querySelector(".ra-msg");
+      try {
+        const base = `${(p.name || "player").replace(/[^\w]+/g, "-")}-${g.date}-recap`;
+        const files = await Promise.all(out.map((c, i) => new Promise((ok) => c.toBlob((bl) => ok(new File([bl], `${base}${out.length > 1 ? "-" + (i + 1) : ""}.jpg`, { type: "image/jpeg" })), "image/jpeg", 0.92))));
+        if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files });
+        else msg.textContent = "Press and hold each image, then choose Save or Share.";
+      } catch (e) { if (e && e.name !== "AbortError") msg.textContent = "Press and hold each image, then choose Save or Share."; }
+    };
+  };
+  draw();
+}
+
 // Animated season card: the same opening animation as the Player Card (fade in, slow gold sweep, change to the
 // ending photo), recorded on the phone as a ~4.5 s video (MP4 on iPhone). Nothing is saved to the database.
 // Draws the animated season card at time t (ms) onto its own canvas. Used by the video and the GIF.
@@ -2356,6 +2408,7 @@ function recapView(s, g, reopen) {
   }
   const art = el("article", "rc-art", `<h2>${esc(r.headline || "")}</h2>${r.subhead ? `<p class="rc-sub">${esc(r.subhead)}</p>` : ""}${(r.paragraphs || []).map((p) => `<p>${esc(p)}</p>`).join("")}<p class="rc-date">Added ${esc(fmtLong(r.added || r.written || todayStr()))}</p>`);
   s.append(art);
+  s.append(btn("save", "Share as article", () => openRecapShare(g)));
   if (VIEW_KEY) return;
   const acts = el("div", "mlist");
   acts.append(btn("ghost", "Replace (import a new recap)", () => openImport(reopen, "Game")));
