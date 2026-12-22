@@ -1218,6 +1218,7 @@ function openGame(gid, fromSched = false) {
       }
     }
     gamePhotoSection(s, g, () => openGame(gid, fromSched));
+    if (!VIEW_KEY && (!g.sb || g.sbStats)) cardStatsSection(s, g, () => openGame(gid, fromSched));
     if (!g.sb || g.sbStats) s.append(btn("ghost", "Share game card", () => openShareCard(g.id)));
     if (VIEW_KEY) return; // son's view-only card: no editing below
     s.append(btn("ghost", hasScore(g) ? "Edit final score" : "Enter final score", () => openScore(g.id, fromSched)));
@@ -1433,6 +1434,89 @@ function gameExtras(s, g) {
     (b.ast != null && b.to != null ? r("Assist Ratio", den ? ((b.ast * 100) / den).toFixed(1) : "—", "% of his finished plays that were assists") +
       r("Turnover %", den ? ((b.to * 100) / den).toFixed(1) + "%" : "—", "% of his finished plays that were turnovers") : "") +
     r("Free Throw Rate", b.fga ? (b.fta / b.fga).toFixed(2) : "—", "Free throw attempts per shot") + `</div>`));
+}
+
+// ---------------------------------------------------------------------------
+// Game card stats (Dec 21, 2026): the one-game share card shows PTS plus the 3 best other
+// stats from that game. Who picks, in order: Mark (game.cardMine, set on the game page),
+// then Claude (game.cardClaude, from a recap import's "cardStats"), then the app's rule.
+// The rule: each stat must reach a minimum, then it's ranked by how far it beat his
+// average in his other games. If fewer than 3 qualify, AST, REB, STL fill in.
+// ---------------------------------------------------------------------------
+const CARD_STATS = {
+  // key: [card label, small line under it, minimum to qualify, floor for his average]
+  ast: ["AST", "", 2, 2], reb: ["REB", "", 3, 3], stl: ["STL", "", 2, 1.5], defl: ["DEFL", "(Deflections)", 2, 2],
+  chg: ["CHG", "(Charges Taken)", 1, 0.5], tpm: ["3PM", "(3-Pointers Made)", 2, 1], fgp: ["FG%", "", 50, 40],
+  ftm: ["FTM", "(Free Throws Made)", 3, 2], pa: ["POT AST", "(Potential Assists)", 3, 3],
+  gs: ["GmSc", "(Game Score)", 10, 8], prf: ["PRF", "(Points Responsible For)", 10, 10],
+};
+const CARD_DEFAULT = ["ast", "reb", "stl"];
+// This game's value for each card stat (null = not tracked or doesn't apply).
+function cardVals(g) {
+  const b = gameStats(g), live = !g.sb, pl = live ? statPlays(g.id) : [];
+  const pa = potAst(g), gs = gameScoreOf(g);
+  return {
+    ast: b.ast, reb: b.reb, stl: b.stl, defl: b.defl,
+    chg: live && (!g.trk || g.trk.def !== false) ? pl.filter((p) => p.type === "chg").length : null,
+    tpm: b.tpm, ftm: b.ftm,
+    fgp: b.fga >= 4 ? Math.round((100 * b.fgm) / b.fga) : null,
+    pa: pa ? pa.n : null, gs: gs == null ? null : Math.round(gs * 10) / 10,
+    prf: prfOK(g) ? b.pts + assistPts(g.id) : null,
+  };
+}
+const cardShow = (k, v) => (v == null ? "—" : k === "fgp" ? v + "%" : k === "gs" ? v.toFixed(1) : String(v));
+// The app's own pick for a game: [{ k, v, score }] best first, all candidates.
+function cardRank(g) {
+  const v = cardVals(g), others = countedGames().filter((x) => x.id !== g.id).map(cardVals);
+  return Object.keys(CARD_STATS).filter((k) => v[k] != null).map((k) => {
+    const [, , min, floor] = CARD_STATS[k], h = others.filter((o) => o[k] != null);
+    const avg = h.length ? h.reduce((n, o) => n + o[k], 0) / h.length : 0;
+    return { k, v: v[k], ok: v[k] >= min, score: v[k] / Math.max(avg, floor) };
+  }).sort((a, b) => b.score - a.score);
+}
+function cardPick(g) {
+  const valid = (l) => Array.isArray(l) && l.length === 3 && l.every((k) => CARD_STATS[k]);
+  if (valid(g.cardMine)) return { keys: g.cardMine, by: "you" };
+  if (valid(g.cardClaude)) return { keys: g.cardClaude, by: "Claude" };
+  const top = cardRank(g).filter((x) => x.ok).slice(0, 3).map((x) => x.k);
+  CARD_DEFAULT.forEach((k) => { if (top.length < 3 && !top.includes(k)) top.push(k); });
+  return { keys: top, by: "the app" };
+}
+// Game page section (Mark's app only): shows the 4 card stats and who picked them.
+function cardStatsSection(s, g, reopen) {
+  const pk = cardPick(g), v = cardVals(g), b = gameStats(g);
+  const chip = (l, val) => `<div><b>${val}</b><span>${l}</span></div>`;
+  const box = el("div", "pc-card", `<div class="hd">Game card stats<small>picked by ${pk.by}</small></div><div class="bd">
+    <div class="box cs-box">${chip("PTS", b.pts ?? "—")}${pk.keys.map((k) => chip(CARD_STATS[k][0], cardShow(k, v[k]))).join("")}</div></div>`);
+  const acts = el("div", "mlist");
+  acts.append(btn("ghost", "Change card stats", () => openCardStats(g, reopen)));
+  if (g.cardMine) acts.append(btn("ghost", g.cardClaude ? "Go back to Claude's pick" : "Go back to the app's pick", () => { saveGame({ ...g, cardMine: null }); queueShare(); reopen(); }));
+  box.querySelector(".bd").append(acts);
+  s.append(box);
+}
+function openCardStats(g, back) {
+  const v = cardVals(g), cur = cardPick(g).keys.slice(), rank = cardRank(g).map((x) => x.k);
+  const keys = Object.keys(CARD_STATS).filter((k) => v[k] != null).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
+  let picked = cur.filter((k) => keys.includes(k));
+  openSheet("Game card stats", `${g.opp} · ${fmtShort(g.date)} · PTS is always on the card. Pick 3 more.`, (s) => {
+    const list = el("div", "cs-list"), cnt = el("p", "help", ""), save = btn("save", "Save", () => {
+      saveGame({ ...g, cardMine: picked.slice() }); queueShare(); back(); toast("Card stats saved", false);
+    });
+    const paint = () => {
+      list.innerHTML = "";
+      keys.forEach((k) => {
+        const on = picked.includes(k), [l, sub] = CARD_STATS[k];
+        const b2 = btn("cs-opt" + (on ? " on" : ""), `<span>${l}${sub ? ` <small>${sub.replace(/[()]/g, "")}</small>` : ""}</span><b>${cardShow(k, v[k])}</b><i>${on ? "✓" : ""}</i>`, () => {
+          if (on) picked = picked.filter((x) => x !== k); else if (picked.length < 3) picked.push(k); else { toast("Pick only 3. Tap one to remove it first.", false); return; }
+          paint();
+        });
+        b2.setAttribute("aria-pressed", on); list.append(b2);
+      });
+      cnt.textContent = `${picked.length} of 3 picked. Listed best first by the app's rule.`;
+      save.disabled = picked.length !== 3;
+    };
+    s.append(cnt, list, save); paint();
+  }, { back, backLabel: "Game" });
 }
 
 let pcTab = "ov", pcScroll = 0, ovScroll = 0; // ovScroll: where Overview was when another tab was opened from it
@@ -1886,14 +1970,15 @@ async function drawShareCard(gm = null, opts = {}) {
   x.fillText(nm, Wd / 2, 1108 + sh);
   x.font = `700 38px ${B}`; x.fillText([`#${p.number || "—"}`, (p.position || "Point Guard").toUpperCase(), p.grade && p.grade.toUpperCase()].filter(Boolean).join(" · "), Wd / 2, 1162 + sh);
   // stat row
-  const row = gm ? [["PTS", dv(gb.pts)], ["AST", dv(gb.ast)], ["REB", dv(gb.reb)], ["STL", dv(gb.stl)]]
-    : [["PPG", avgK("pts")], ["APG", avgK("ast")], ["RPG", avgK("reb")], ["PRF", prf]];
-  row.forEach(([l, v], i) => {
+  const cv = gm ? cardVals(gm) : null;
+  const row = gm ? [["PTS", dv(gb.pts)], ...cardPick(gm).keys.map((k) => [CARD_STATS[k][0], cardShow(k, cv[k]), CARD_STATS[k][1]])]
+    : [["PPG", avgK("pts")], ["APG", avgK("ast")], ["RPG", avgK("reb")], ["PRF", prf, "(Points Responsible For)"]];
+  row.forEach(([l, v, sub], i) => {
     const cx = 64 + ((Wd - 128) / 4) * (i + 0.5);
     x.fillStyle = "#ffffff"; x.font = `800 88px ${D}`; x.fillText(v, cx, 1290 + sh);
-    x.fillStyle = "#a9bbdb"; x.font = `700 30px ${B}`; x.fillText(l, cx, 1336 + sh);
-    if (l === "PRF") { // spell it out under the label, sized to fit the column
-      let f = 24; x.font = `600 ${f}px ${B}`; const t = "(Points Responsible For)", colW = (Wd - 128) / 4 - 8;
+    x.fillStyle = "#a9bbdb"; let lf0 = 30; x.font = `700 ${lf0}px ${B}`; while (x.measureText(l).width > (Wd - 128) / 4 - 8 && lf0 > 20) { lf0 -= 1; x.font = `700 ${lf0}px ${B}`; } x.fillText(l, cx, 1336 + sh);
+    if (sub) { // spell it out under the label, sized to fit the column
+      let f = 24; x.font = `600 ${f}px ${B}`; const t = sub, colW = (Wd - 128) / 4 - 8;
       while (x.measureText(t).width > colW && f > 15) { f -= 1; x.font = `600 ${f}px ${B}`; }
       x.fillText(t, cx, 1372 + sh);
     }
@@ -2140,7 +2225,7 @@ function shareData() {
     v: 1,
     profile: pick(p, ["name", "number", "position", "height", "weight", "grade"]),
     settings: { includeScrim: !!S.settings.includeScrim },
-    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap"])),
+    games: games.map((g) => pick(g, ["id", "date", "time", "ha", "opp", "type", "fac", "status", "partial", "sb", "sbStats", "trk", "score", "cancelled", "photoAt", "scoreOff", "photos", "cardPhoto", "recap", "cardMine", "cardClaude"])),
     plays: S.rawPlays.filter((x) => done.has(x.gameId) && x.type !== "period").map((x) => pick(x, ["id", "gameId", "q", "type", "f", "x", "y", "ts", "g"])),
   };
 }
@@ -2305,6 +2390,7 @@ function runImport(text, out) {
   } catch (e) { out.innerHTML = `<p class="rc-err">That doesn't look like an import from Claude. Make sure you copied the whole text block, from the first { to the last }.</p>`; return; }
   if (!d || d.app !== "pg-stat-tracker") { out.innerHTML = `<p class="rc-err">This file isn't for PG Stats. Ask Claude for a PG Stats import (version 3).</p>`; return; }
   const placed = [], missed = [];
+  let cardSet = 0, cardKept = 0;
   (Array.isArray(d.recaps) ? d.recaps : []).forEach((r) => {
     if (!r || !r.gameDate || !r.headline) { missed.push("a recap with no date or headline"); return; }
     let cands = S.games.filter((g) => g.date === r.gameDate && !g.test);
@@ -2313,7 +2399,11 @@ function runImport(text, out) {
     if (!g) { missed.push(`${r.gameDate}${r.opponent ? " " + r.opponent : ""} (${cands.length ? "more than one game that day" : "no game on that date"})`); return; }
     if (r.opponent && normOpp(g.opp) !== normOpp(r.opponent)) { missed.push(`${r.gameDate} ${r.opponent} (that day's game is ${g.opp})`); return; }
     const recap = { headline: String(r.headline), subhead: String(r.subhead || ""), paragraphs: (r.paragraphs || []).map(String), written: r.written || todayStr(), added: todayStr() };
-    saveGame({ ...g, recap }); placed.push(g);
+    // Optional "cardStats": Claude's 3 picks for the game card (besides PTS). Mark's own pick still wins.
+    const cs = Array.isArray(r.cardStats) ? r.cardStats.map(String).filter((k) => CARD_STATS[k] && k !== "pts") : [];
+    const uniq = [...new Set(cs)].slice(0, 3);
+    if (uniq.length === 3) { cardSet++; if (g.cardMine) cardKept++; }
+    saveGame({ ...g, recap, ...(uniq.length === 3 ? { cardClaude: uniq } : {}) }); placed.push(g);
   });
   let bdOK = false;
   const bd = d.breakdown;
@@ -2325,8 +2415,9 @@ function runImport(text, out) {
   if (placed.length) queueShare();
   const parts = [];
   if (placed.length) parts.push(`${placed.length} recap${placed.length === 1 ? "" : "s"}`);
+  const cardNote = cardSet ? `<p class="help">Claude's game card stats added for ${cardSet} game${cardSet === 1 ? "" : "s"}.${cardKept ? ` ${cardKept === 1 ? "One game keeps" : `${cardKept} games keep`} the stats you picked yourself (use "Go back to Claude's pick" on the game page to switch).` : ""}</p>` : "";
   if (bdOK) parts.push("1 Player Breakdown");
-  out.innerHTML = (parts.length ? `<p class="rc-ok">Imported ${parts.join(" and ")}.</p>` : `<p class="rc-err">Nothing was imported.</p>`) +
+  out.innerHTML = (parts.length ? `<p class="rc-ok">Imported ${parts.join(" and ")}.</p>` : `<p class="rc-err">Nothing was imported.</p>`) + cardNote +
     (placed.length ? `<div class="mlist">${placed.map((g) => `<button type="button" class="ghost" data-g="${esc(g.id)}">Read: ${esc(g.opp)} · ${esc(fmtShort(g.date))}</button>`).join("")}</div>` : "") +
     (bdOK ? `<button type="button" class="ghost rc-readbd">Read the Player Breakdown</button>` : "") +
     (missed.length ? `<p class="rc-err">Couldn't place: ${missed.map(esc).join("; ")}. Nothing was changed for ${missed.length === 1 ? "it" : "those"}.</p>` : "");
